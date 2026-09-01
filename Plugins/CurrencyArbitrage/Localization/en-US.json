@@ -1,0 +1,20 @@
+{
+  "plugin.description": "Reads Currency Exchange order books from memory and shows arbitrage routes.",
+  "settings.show_overlay": "Show overlay",
+  "settings.show_debug": "Show debug window",
+  "settings.analysis": "Record books",
+  "settings.scale": "Overlay scale",
+  "window.overlay": "Currency Arbitrage",
+  "window.debug": "Currency Arbitrage Debug",
+  "mode.normal": "Normal",
+  "mode.slow": "Slow",
+  "mode.ratio": "Ratio",
+  "button.pause": "Pause",
+  "button.resume": "Resume",
+  "button.star": "Pin",
+  "button.delete": "Delete",
+  "toast.full": "Favorites full, delete one first",
+  "toast.added": "Pinned",
+  "toast.removed": "Unpinned",
+  "overlay.no_target": "Base pair"
+}

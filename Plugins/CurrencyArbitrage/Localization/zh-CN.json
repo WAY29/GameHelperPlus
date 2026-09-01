@@ -1,0 +1,20 @@
+{
+  "plugin.description": "从内存读取通货交换订单簿并显示套利路线。",
+  "settings.show_overlay": "显示叠加层",
+  "settings.show_debug": "显示调试窗口",
+  "settings.analysis": "记录订单簿",
+  "settings.scale": "叠加层缩放",
+  "window.overlay": "通货套利",
+  "window.debug": "通货套利调试",
+  "mode.normal": "正常",
+  "mode.slow": "慢速",
+  "mode.ratio": "比例",
+  "button.pause": "暂停",
+  "button.resume": "继续",
+  "button.star": "收藏",
+  "button.delete": "删除",
+  "toast.full": "收藏已满，请先删除一条",
+  "toast.added": "已收藏比例",
+  "toast.removed": "已取消收藏",
+  "overlay.no_target": "基准对"
+}

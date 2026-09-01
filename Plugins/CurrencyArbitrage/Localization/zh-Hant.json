@@ -1,0 +1,20 @@
+{
+  "plugin.description": "從記憶體讀取通貨交換訂單簿並顯示套利路線。",
+  "settings.show_overlay": "顯示疊加層",
+  "settings.show_debug": "顯示除錯視窗",
+  "settings.analysis": "記錄訂單簿",
+  "settings.scale": "疊加層縮放",
+  "window.overlay": "通貨套利",
+  "window.debug": "通貨套利除錯",
+  "mode.normal": "正常",
+  "mode.slow": "慢速",
+  "mode.ratio": "比例",
+  "button.pause": "暫停",
+  "button.resume": "繼續",
+  "button.star": "收藏",
+  "button.delete": "刪除",
+  "toast.full": "收藏已滿，請先刪除一條",
+  "toast.added": "已收藏比例",
+  "toast.removed": "已取消收藏",
+  "overlay.no_target": "基準對"
+}
