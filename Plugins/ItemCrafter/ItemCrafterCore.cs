@@ -549,7 +549,7 @@ namespace ItemCrafter
 
         private void DrawJoin(CraftExpr expr)
         {
-            ImGui.SetNextItemWidth(80);
+            ImGui.SetNextItemWidth(96);
             var join = expr.All ? 0 : 1;
             if (ImGui.Combo("##join", ref join, [this.PluginText.T("settings.and", "AND"), this.PluginText.T("settings.count", "Count")], 2))
             {

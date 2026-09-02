@@ -151,7 +151,7 @@ namespace StashUtilityPlus
                     break;
                 }
 
-                this.DrawJoin(ref rule.When.All);
+                this.DrawJoin(rule.When);
                 this.DrawGroupItems(rule.When);
                 this.DrawTypeRow(rule);
                 this.DrawHighlightRow(rule);
@@ -302,14 +302,52 @@ namespace StashUtilityPlus
             return fallback;
         }
 
-        private void DrawJoin(ref bool all)
+        private void DrawJoin(RuleExpr expr)
         {
-            ImGui.SetNextItemWidth(72);
-            var join = all ? 0 : 1;
-            if (ImGui.Combo("##join", ref join, [this.PluginText.T("settings.and", "AND"), this.PluginText.T("settings.or", "OR")], 2))
+            ImGui.SetNextItemWidth(96);
+            var join = expr.All ? 0 : 1;
+            if (ImGui.Combo("##join", ref join, [this.PluginText.T("settings.and", "AND"), this.PluginText.T("settings.count", "Count")], 2))
             {
-                all = join == 0;
+                expr.All = join == 0;
             }
+
+            if (expr.All)
+            {
+                return;
+            }
+
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.Text(this.PluginText.T("settings.min", "min"));
+            ImGui.SameLine();
+            var minActive = DrawOptInt("##cmin", ref expr.CountMin);
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.Text(this.PluginText.T("settings.max", "max"));
+            ImGui.SameLine();
+            var maxActive = DrawOptInt("##cmax", ref expr.CountMax);
+            if (!minActive && !maxActive && expr.CountMin is int min && expr.CountMax is int max && max < min)
+            {
+                expr.CountMax = min;
+            }
+        }
+
+        private static bool DrawOptInt(string id, ref int? value)
+        {
+            var buf = value is int n ? n.ToString() : string.Empty;
+            ImGui.SetNextItemWidth(36);
+            ImGui.InputText(id, ref buf, 4);
+            var active = ImGui.IsItemActive();
+            if (string.IsNullOrWhiteSpace(buf))
+            {
+                value = null;
+            }
+            else if (int.TryParse(buf, out var parsed) && parsed >= 0)
+            {
+                value = active ? parsed : Math.Clamp(parsed, 0, 99);
+            }
+
+            return active;
         }
 
         private void DrawGroupItems(RuleExpr group)
@@ -321,7 +359,7 @@ namespace StashUtilityPlus
                 ImGui.PushID(i);
                 if (item.Items.Count > 0)
                 {
-                    this.DrawJoin(ref item.All);
+                    this.DrawJoin(item);
                     ImGui.SameLine();
                     if (this.IconButton("##delGrp", DrawXIcon))
                     {
@@ -603,15 +641,16 @@ namespace StashUtilityPlus
                     return true;
                 }
 
+                var n = 0;
                 foreach (var child in expr.Items)
                 {
                     if (Match(child, names))
                     {
-                        return true;
+                        n++;
                     }
                 }
 
-                return false;
+                return n >= (expr.CountMin ?? 1) && (expr.CountMax is not int max || n <= max);
             }
 
             var has = HasMod(names, expr.Mod);
@@ -724,6 +763,11 @@ namespace StashUtilityPlus
                 Match(new RuleExpr { All = true, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, a) ||
                 !Match(new RuleExpr { All = true, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, ab) ||
                 !Match(new RuleExpr { All = false, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, a) ||
+                Match(new RuleExpr { All = false, CountMax = 1, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, ab) ||
+                !Match(new RuleExpr { All = false, CountMin = 2, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, ab) ||
+                Match(new RuleExpr { All = false, CountMin = 2, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, a) ||
+                !Match(new RuleExpr { All = false, CountMin = 0, CountMax = 0, Items = { new RuleExpr { Mod = "A" } } }, ["B"]) ||
+                !Match(new RuleExpr { All = true, CountMax = 1, Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Mod = "B" } } }, ab) ||
                 Match(new RuleExpr { Items = { new RuleExpr() } }, a) ||
                 !Match(new RuleExpr { Mod = "TowerDroppedItemRarityIncrease" }, rarity) ||
                 Match(new RuleExpr { Mod = "TowerAdditionalEssence" }, essenceChance) ||
