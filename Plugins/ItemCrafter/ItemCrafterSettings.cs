@@ -15,6 +15,8 @@ namespace ItemCrafter
         public string Mod = string.Empty;
         public bool Not;
         public bool All = true;
+        public int? CountMin;
+        public int? CountMax;
         public List<CraftExpr> Items = new();
     }
 

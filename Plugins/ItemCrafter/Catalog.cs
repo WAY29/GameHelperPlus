@@ -534,15 +534,16 @@ namespace ItemCrafter
                 return true;
             }
 
+            var n = 0;
             foreach (var item in expr.Items)
             {
                 if (Eval(item, names))
                 {
-                    return true;
+                    n++;
                 }
             }
 
-            return false;
+            return n >= (expr.CountMin ?? 1) && (expr.CountMax is not int max || n <= max);
         }
 
         private static bool HasMod(IReadOnlyList<string> names, string needle)
@@ -730,6 +731,11 @@ namespace ItemCrafter
                 !CanApply(MustGet("CurrencyJewelQualityLife"), "Metadata/Items/Jewels/Foo") ||
                 CanApply(MustGet("CurrencyJewelQualityLife"), "Metadata/Items/Rings/Foo") ||
                 !MatchesConds(["Foo", "Bar"], new CraftExpr { All = false, Items = { new() { Mod = "Foo" }, new() { Mod = "Nope" } } }, false) ||
+                MatchesConds(["Foo", "Bar"], new CraftExpr { All = false, CountMax = 1, Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, false) ||
+                !MatchesConds(["Foo", "Bar"], new CraftExpr { All = false, CountMin = 2, Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, false) ||
+                MatchesConds(["Foo"], new CraftExpr { All = false, CountMin = 2, Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, false) ||
+                !MatchesConds(["Bar"], new CraftExpr { All = false, CountMin = 0, CountMax = 0, Items = { new() { Mod = "Foo" } } }, false) ||
+                !MatchesConds(["Foo", "Bar"], new CraftExpr { All = true, CountMax = 1, Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, false) ||
                 MatchesConds(["Foo"], new CraftExpr { Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, false) ||
                 !MatchesConds(["Foo"], new CraftExpr { Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, true) ||
                 MatchesConds(["Bar"], new CraftExpr { Items = { new() { Mod = "Foo" }, new() { All = false, Items = { new() { Mod = "Bar" }, new() { Mod = "Baz" } } } } }, false) ||
