@@ -349,6 +349,14 @@ namespace CurrencyArbitrage
                 return;
             }
 
+            this.pins.TryGetValue(this.PinKey(target), out var pin);
+            var hasRows = pin != null && (this.engine.RatioView ? pin.Ratios.Length : pin.Opps.Length) > 0;
+            var hasToast = this.toast.Length > 0 && DateTime.UtcNow < this.toastUntil;
+            if (!hasRows && !hasToast)
+            {
+                return;
+            }
+
             ImGui.SetNextWindowPos(
                 this.lastRead.HavePos + new Vector2(0, this.lastRead.HaveSize.Y + 2f),
                 ImGuiCond.Always);
@@ -360,16 +368,7 @@ namespace CurrencyArbitrage
             }
 
             ImGui.SetWindowFontScale(this.Settings.OverlayScale);
-            if (!this.pins.TryGetValue(this.PinKey(target), out var pin) ||
-                (this.engine.RatioView ? pin.Ratios.Length : pin.Opps.Length) == 0)
-            {
-                var hint = this.NeedBasesText(target);
-                if (hint.Length > 0)
-                {
-                    ImGui.TextColored(Amber, Esc(hint));
-                }
-            }
-            else if (this.engine.RatioView)
+            if (hasRows && pin != null && this.engine.RatioView)
             {
                 for (var i = 0; i < pin.Ratios.Length && i < 3; i++)
                 {
@@ -384,7 +383,7 @@ namespace CurrencyArbitrage
                     ImGui.PopID();
                 }
             }
-            else
+            else if (hasRows && pin != null)
             {
                 for (var i = 0; i < pin.Opps.Length && i < 3; i++)
                 {
@@ -506,66 +505,9 @@ namespace CurrencyArbitrage
             return arr;
         }
 
-        private string NeedBasesText(string target)
-        {
-            var have = this.engine.RecordedBases(target);
-            if (have.Length == 0)
-            {
-                return "展开订单簿并停一下才会记录";
-            }
-
-            if (this.engine.Mode == ArbitrageEngine.ModeSlow)
-            {
-                return string.Empty;
-            }
-
-            var missing = new List<string>();
-            foreach (var id in new[] { ArbitrageEngine.Exalted, ArbitrageEngine.Chaos, ArbitrageEngine.Divine })
-            {
-                if (!ContainsBase(have, id))
-                {
-                    missing.Add(BaseLabel(id));
-                }
-            }
-
-            if (missing.Count == 0)
-            {
-                return string.Empty;
-            }
-
-            var got = new List<string>();
-            foreach (var id in have)
-            {
-                got.Add(BaseLabel(id));
-            }
-
-            return "已记录 " + string.Join("、", got) + "，再扫" + string.Join("、", missing);
-        }
-
         private static uint Color(Vector4 value) => ImGui.ColorConvertFloat4ToU32(value);
 
         private static string Esc(string text) => text.Replace("%", "%%", StringComparison.Ordinal);
-
-        private static bool ContainsBase(string[] have, string id)
-        {
-            foreach (var item in have)
-            {
-                if (item == id)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static string BaseLabel(string id) => id switch
-        {
-            ArbitrageEngine.Exalted => "崇高",
-            ArbitrageEngine.Chaos => "混沌",
-            ArbitrageEngine.Divine => "神圣",
-            _ => id,
-        };
 
         private void Star(Favorite favorite)
         {

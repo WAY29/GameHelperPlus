@@ -227,18 +227,6 @@ namespace CurrencyArbitrage
 
         public List<Opportunity> Routes() => this.RoutesAt(DateTime.UtcNow);
 
-        public string[] RecordedBases(string target)
-        {
-            if (string.IsNullOrEmpty(target) || !this.books.TryGetValue(target, out var quotes) || quotes.Count == 0)
-            {
-                return [];
-            }
-
-            var keys = new string[quotes.Count];
-            quotes.Keys.CopyTo(keys, 0);
-            return keys;
-        }
-
         public List<Opportunity> RoutesFor(string target)
         {
             var all = this.Routes();
