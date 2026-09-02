@@ -79,6 +79,8 @@ namespace ItemCrafter
         private Slot? pickedSlot;
         private string pickedName = string.Empty;
         private bool pickingSlot;
+        private bool pickingType;
+        private CraftStep? pickStep;
         private long pickArmedAtMs;
         private bool freezeHover;
         private static readonly FieldInfo? SettingsVisibleField =
@@ -355,6 +357,10 @@ namespace ItemCrafter
             ImGui.Spacing();
             ImGui.Text(this.PluginText.T("settings.steps", "Steps"));
             this.DrawStepList(recipe.Steps, true);
+            if (this.pickingType)
+            {
+                ImGui.TextDisabled(this.PluginText.T("settings.pick_type", "Pick from inventory"));
+            }
 
             ImGui.Separator();
             ImGui.TextWrapped(this.running
@@ -698,14 +704,48 @@ namespace ItemCrafter
             ImGui.SameLine();
             ImGui.SetNextItemWidth(220);
             var cur = IndexOf(step.InternalName);
-            if (ImGui.Combo("##item", ref cur, CatalogLabels(), Catalog.All.Length))
+            var labels = CatalogLabels();
+            if (ImGui.BeginCombo("##item", labels[cur], ImGuiComboFlags.HeightLarge))
             {
-                step.InternalName = Catalog.All[cur].InternalName;
+                var lastGroup = int.MinValue;
+                for (var n = 0; n < Catalog.All.Length; n++)
+                {
+                    var group = Catalog.GroupOf(Catalog.All[n].Kind);
+                    if (group != lastGroup)
+                    {
+                        ImGui.SeparatorText(this.GroupLabel(group));
+                        lastGroup = group;
+                    }
+
+                    var selected = n == cur;
+                    if (ImGui.Selectable($"{labels[n]}##{Catalog.All[n].InternalName}", selected))
+                    {
+                        step.InternalName = Catalog.All[n].InternalName;
+                    }
+
+                    if (selected)
+                    {
+                        ImGui.SetItemDefaultFocus();
+                    }
+                }
+
+                ImGui.EndCombo();
             }
 
             this.AcceptStepDrop(steps, i);
+            ImGui.SameLine();
+            if (this.IconButton("##pickType", DrawInvIcon))
+            {
+                this.BeginPickType(step);
+            }
 
-            if (Catalog.TryGet(step.InternalName, out var info) && info.Kind is StepKind.Exalt or StepKind.Annul or StepKind.Augment)
+            if (ImGui.IsItemHovered())
+            {
+                ImGui.SetTooltip(this.PluginText.T("settings.pick_type", "Pick from inventory"));
+            }
+
+            if (Catalog.TryGet(step.InternalName, out var info) &&
+                info.Kind is StepKind.Exalt or StepKind.Annul or StepKind.Augment or StepKind.Quality or StepKind.Catalyst)
             {
                 ImGui.SameLine();
                 ImGui.AlignTextToFramePadding();
@@ -719,13 +759,16 @@ namespace ItemCrafter
                     {
                         StepKind.Exalt => Catalog.ClampUntil(step.UntilAffixes),
                         StepKind.Annul => Catalog.ClampAnnul(step.UntilAffixes),
+                        StepKind.Quality or StepKind.Catalyst => Catalog.ClampQuality(step.UntilAffixes),
                         _ => Catalog.ClampAugment(step.UntilAffixes),
                     };
                 }
 
                 ImGui.SameLine();
                 ImGui.AlignTextToFramePadding();
-                ImGui.Text(this.PluginText.T("settings.affixes", "mods"));
+                ImGui.Text(info.Kind is StepKind.Quality or StepKind.Catalyst
+                    ? this.PluginText.T("settings.quality", "quality")
+                    : this.PluginText.T("settings.affixes", "mods"));
             }
 
             ImGui.SameLine();
@@ -808,6 +851,20 @@ namespace ItemCrafter
             dl.AddLine(new Vector2(c.X, c.Y - r - 2f), new Vector2(c.X, c.Y + r + 2f), col, 1.5f);
         }
 
+        private static void DrawInvIcon(ImDrawListPtr dl, Vector2 min, Vector2 max, uint col)
+        {
+            var pad = (max.X - min.X) * 0.22f;
+            var x0 = min.X + pad;
+            var y0 = min.Y + pad;
+            var x2 = max.X - pad;
+            var y2 = max.Y - pad;
+            var x1 = (x0 + x2) * 0.5f;
+            var y1 = (y0 + y2) * 0.5f;
+            dl.AddRect(new Vector2(x0, y0), new Vector2(x2, y2), col, 0f, ImDrawFlags.None, 1.5f);
+            dl.AddLine(new Vector2(x1, y0), new Vector2(x1, y2), col, 1.5f);
+            dl.AddLine(new Vector2(x0, y1), new Vector2(x2, y1), col, 1.5f);
+        }
+
         private static void DrawXIcon(ImDrawListPtr dl, Vector2 min, Vector2 max, uint col)
         {
             var pad = (max.X - min.X) * 0.28f;
@@ -852,12 +909,12 @@ namespace ItemCrafter
 
             try
             {
-                if (!this.running && (this.Settings.ShowDebugWindow || this.pickingSlot || this.pickedSlot != null))
+                if (!this.running && (this.Settings.ShowDebugWindow || this.pickingSlot || this.pickingType || this.pickedSlot != null))
                 {
                     this.ScanPanels();
                 }
 
-                if (this.pickingSlot)
+                if (this.pickingSlot || this.pickingType)
                 {
                     this.TickPick();
                 }
@@ -868,7 +925,7 @@ namespace ItemCrafter
                     this.DrawHighlights();
                 }
 
-                if (this.Settings.ShowDebugWindow || this.pickingSlot || this.pickedSlot != null)
+                if (this.Settings.ShowDebugWindow || this.pickingSlot || this.pickingType || this.pickedSlot != null)
                 {
                     this.DrawHoverRect();
                 }
@@ -1544,7 +1601,7 @@ namespace ItemCrafter
             {
                 dl.AddRect(picked.Pos, picked.Pos + picked.Size, 0xFF0080FF, 0f, ImDrawFlags.None, 3f);
             }
-            else if (this.pickingSlot && this.lastHoveredSlot is { } hover)
+            else if ((this.pickingSlot || this.pickingType) && this.lastHoveredSlot is { } hover)
             {
                 dl.AddRect(hover.Pos, hover.Pos + hover.Size, 0xFF0080FF, 0f, ImDrawFlags.None, 3f);
             }
@@ -1565,11 +1622,32 @@ namespace ItemCrafter
         private void BeginPick()
         {
             this.ClearPicked();
+            this.pickingType = false;
+            this.pickStep = null;
             this.lastHovered = null;
             this.lastHoveredSlot = null;
             this.pickingSlot = true;
             this.pickArmedAtMs = Environment.TickCount64 + 150;
             SetSettingsVisible(false);
+        }
+
+        private void BeginPickType(CraftStep step)
+        {
+            this.pickingSlot = false;
+            this.pickingType = true;
+            this.pickStep = step;
+            this.lastHovered = null;
+            this.lastHoveredSlot = null;
+            this.pickArmedAtMs = Environment.TickCount64 + 150;
+            SetSettingsVisible(false);
+        }
+
+        private void StopPicking()
+        {
+            this.pickingSlot = false;
+            this.pickingType = false;
+            this.pickStep = null;
+            SetSettingsVisible(true);
         }
 
         private void TickPick()
@@ -1582,8 +1660,7 @@ namespace ItemCrafter
 
             if (Utils.IsKeyPressedAndNotTimeout(VK.ESCAPE, 300))
             {
-                this.pickingSlot = false;
-                SetSettingsVisible(true);
+                this.StopPicking();
                 return;
             }
 
@@ -1592,16 +1669,30 @@ namespace ItemCrafter
                 return;
             }
 
-            if (this.lastHoveredSlot != null && this.stashSlots.Exists(s => s.El == this.lastHoveredSlot.El))
+            if (this.pickingType)
+            {
+                this.ApplyPickType();
+            }
+            else if (this.lastHoveredSlot != null && this.stashSlots.Exists(s => s.El == this.lastHoveredSlot.El))
             {
                 this.PickSlot(this.lastHoveredSlot);
             }
-            else
+
+            this.StopPicking();
+        }
+
+        private void ApplyPickType()
+        {
+            var slot = this.lastHoveredSlot;
+            if (slot == null || this.pickStep == null || !this.invSlots.Exists(s => s.El == slot.El))
             {
-                this.pickingSlot = false;
+                return;
             }
 
-            SetSettingsVisible(true);
+            if (Catalog.TryResolve(slot.InternalName, slot.Path, out var info))
+            {
+                this.pickStep.InternalName = info.InternalName;
+            }
         }
 
         private void PickSlot(Slot slot)
@@ -1653,18 +1744,21 @@ namespace ItemCrafter
             var mouse = ImGui.GetMousePos();
             Slot? best = null;
             var bestArea = float.MaxValue;
-            foreach (var s in this.stashSlots)
+            if (!this.pickingType)
             {
-                if (!Contains(s, mouse))
+                foreach (var s in this.stashSlots)
                 {
-                    continue;
-                }
+                    if (!Contains(s, mouse))
+                    {
+                        continue;
+                    }
 
-                var area = s.Size.X * s.Size.Y;
-                if (area < bestArea)
-                {
-                    bestArea = area;
-                    best = s;
+                    var area = s.Size.X * s.Size.Y;
+                    if (area < bestArea)
+                    {
+                        bestArea = area;
+                        best = s;
+                    }
                 }
             }
 
@@ -2885,6 +2979,15 @@ namespace ItemCrafter
         private Dictionary<string, string>? nameLangCache;
         private int nameLangCacheFor = int.MinValue;
         private string nameLangFileCached = string.Empty;
+
+        private string GroupLabel(int group) => group switch
+        {
+            1 => this.PluginText.T("settings.group_omen", "Omens"),
+            2 => this.PluginText.T("settings.group_essence", "Essences"),
+            3 => this.PluginText.T("settings.group_alloy", "Alloys"),
+            4 => this.PluginText.T("settings.group_catalyst", "Catalysts"),
+            _ => this.PluginText.T("settings.group_currency", "Currency"),
+        };
 
         private string ItemLabel(string internalName, string? fallback = null)
         {

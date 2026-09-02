@@ -21,6 +21,9 @@ namespace ItemCrafter
         Artificer,
         Quality,
         Identify,
+        Essence,
+        Alloy,
+        Catalyst,
     }
 
     internal readonly record struct CurrencyInfo(string InternalName, string English, StepKind Kind);
@@ -197,6 +200,79 @@ namespace ItemCrafter
             new("OmenOnAnnulRemoveAbyssMod", "Omen of Light", StepKind.Omen),
             new("OmenOnAbyssAddPrefixes", "Omen of Sinistral Necromancy", StepKind.Omen),
             new("OmenOnAbyssAddSuffixes", "Omen of Dextral Necromancy", StepKind.Omen),
+            new("CurrencyPerfectEssenceLife", "Perfect Essence of the Body", StepKind.Essence),
+            new("CurrencyPerfectEssenceMana", "Perfect Essence of the Mind", StepKind.Essence),
+            new("CurrencyPerfectEssenceDefences", "Perfect Essence of Enhancement", StepKind.Essence),
+            new("CurrencyPerfectEssencePhysical", "Perfect Essence of Abrasion", StepKind.Essence),
+            new("CurrencyPerfectEssenceFire", "Perfect Essence of Flames", StepKind.Essence),
+            new("CurrencyPerfectEssenceCold", "Perfect Essence of Ice", StepKind.Essence),
+            new("CurrencyPerfectEssenceLightning", "Perfect Essence of Electricity", StepKind.Essence),
+            new("CurrencyPerfectEssenceChaos", "Perfect Essence of Ruin", StepKind.Essence),
+            new("CurrencyPerfectEssenceAttack", "Perfect Essence of Battle", StepKind.Essence),
+            new("CurrencyPerfectEssenceCaster", "Perfect Essence of Sorcery", StepKind.Essence),
+            new("CurrencyPerfectEssenceSpeed", "Perfect Essence of Haste", StepKind.Essence),
+            new("CurrencyPerfectEssenceAttribute", "Perfect Essence of the Infinite", StepKind.Essence),
+            new("CurrencyPerfectEssenceCritical", "Perfect Essence of Seeking", StepKind.Essence),
+            new("CurrencyPerfectEssenceFireResist", "Perfect Essence of Insulation", StepKind.Essence),
+            new("CurrencyPerfectEssenceColdResist", "Perfect Essence of Thawing", StepKind.Essence),
+            new("CurrencyPerfectEssenceLightningResist", "Perfect Essence of Grounding", StepKind.Essence),
+            new("CurrencyPerfectEssenceSpeedCaster", "Perfect Essence of Alacrity", StepKind.Essence),
+            new("CurrencyPerfectEssenceRarity", "Perfect Essence of Opulence", StepKind.Essence),
+            new("CurrencyPerfectEssenceAlly", "Perfect Essence of Command", StepKind.Essence),
+            new("CurrencyCorruptedEssenceHysteria", "Essence of Hysteria", StepKind.Essence),
+            new("CurrencyCorruptedEssenceDelirium", "Essence of Delirium", StepKind.Essence),
+            new("CurrencyCorruptedEssenceHorror", "Essence of Horror", StepKind.Essence),
+            new("CurrencyCorruptedEssenceInsanity", "Essence of Insanity", StepKind.Essence),
+            new("CurrencyCorruptedEssenceAbyss", "Essence of the Abyss", StepKind.Essence),
+            new("CurrencyCorruptedEssenceBreach", "Essence of the Breach", StepKind.Essence),
+            new("CurrencyVerisiumAlloy1", "Runic Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy2", "Adaptive Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy3", "Protective Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy4", "Expansive Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy5", "Swift Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy6", "Cyclonic Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy7", "Prismatic Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy8", "Mystic Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy9", "Sovereign Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy10", "Celestial Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy11", "Transcendent Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy12", "The Runebinder's Alloy", StepKind.Alloy),
+            new("CurrencyVerisiumAlloy13", "The Runefather's Alloy", StepKind.Alloy),
+            new("CurrencyJewelleryQualityLife", "Flesh Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityMana", "Neural Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityDefences", "Carapace Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityPhysical", "Uul-Netol's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityFire", "Xoph's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityCold", "Tul's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityLightning", "Esh's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityChaos", "Chayula's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityAttack", "Reaver Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityCaster", "Sibilant Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualitySpeed", "Skittering Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityAttribute", "Adaptive Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelleryQualityMinion", "Necrotic Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityLife", "Refined Flesh Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityMana", "Refined Neural Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityDefences", "Refined Carapace Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityPhysical", "Refined Uul-Netol's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityFire", "Refined Xoph's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityCold", "Refined Tul's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityLightning", "Refined Esh's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityChaos", "Refined Chayula's Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityAttack", "Refined Reaver Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityCaster", "Refined Sibilant Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualitySpeed", "Refined Skittering Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityAttribute", "Refined Adaptive Catalyst", StepKind.Catalyst),
+            new("CurrencyJewelQualityMinion", "Refined Necrotic Catalyst", StepKind.Catalyst),
+        };
+
+        public static int GroupOf(StepKind kind) => kind switch
+        {
+            StepKind.Omen => 1,
+            StepKind.Essence => 2,
+            StepKind.Alloy => 3,
+            StepKind.Catalyst => 4,
+            _ => 0,
         };
 
         public static bool TryGet(string? internalName, out CurrencyInfo info)
@@ -215,6 +291,23 @@ namespace ItemCrafter
 
             info = default;
             return false;
+        }
+
+        public static bool TryResolve(string? internalName, string? path, out CurrencyInfo info)
+        {
+            if (TryGet(internalName, out info))
+            {
+                return true;
+            }
+
+            if (string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+
+            var slash = path.LastIndexOf('/');
+            var tail = slash >= 0 ? path[(slash + 1)..] : path;
+            return !tail.Equals(internalName, StringComparison.OrdinalIgnoreCase) && TryGet(tail, out info);
         }
 
         public static bool IsWaystone(string path, string internalName)
@@ -284,6 +377,7 @@ namespace ItemCrafter
             return info.Kind switch
             {
                 StepKind.Quality => MatchesQualityItem(info.InternalName, path),
+                StepKind.Catalyst => MatchesCatalystItem(info.InternalName, path),
                 StepKind.Artificer => IsArtificerItem(path),
                 _ => true,
             };
@@ -331,7 +425,8 @@ namespace ItemCrafter
                 StepKind.Fracture => rarity == Rarity.Rare && explicitCount >= 4,
                 StepKind.Chance => rarity == Rarity.Normal,
                 StepKind.Artificer => true,
-                StepKind.Quality => quality < 20,
+                StepKind.Quality or StepKind.Catalyst => quality < ClampQuality(untilAffixes),
+                StepKind.Essence or StepKind.Alloy => rarity == Rarity.Rare && explicitCount >= 1,
                 _ => false,
             };
         }
@@ -343,7 +438,7 @@ namespace ItemCrafter
                 StepKind.Exalt => ExaltClicks(explicitCount, untilAffixes),
                 StepKind.Augment => AugmentClicks(explicitCount, untilAffixes),
                 StepKind.Annul => AnnulClicks(explicitCount, untilAffixes),
-                StepKind.Quality => quality < 20 ? 20 - quality : 0,
+                StepKind.Quality or StepKind.Catalyst => QualityClicks(quality, untilAffixes),
                 _ => 1,
             };
         }
@@ -369,11 +464,20 @@ namespace ItemCrafter
             return clicks > 0 ? clicks : 0;
         }
 
+        public static int QualityClicks(int quality, int untilQuality)
+        {
+            var n = ClampQuality(untilQuality);
+            var clicks = n - quality;
+            return clicks > 0 ? clicks : 0;
+        }
+
         public static int ClampUntil(int untilAffixes) => Math.Clamp(untilAffixes, 3, 6);
 
         public static int ClampAnnul(int untilAffixes) => Math.Clamp(untilAffixes, 0, 5);
 
         public static int ClampAugment(int untilAffixes) => Math.Clamp(untilAffixes, 1, 2);
+
+        public static int ClampQuality(int untilQuality) => Math.Clamp(untilQuality, 20, 75);
 
         public static bool MatchesConds(IReadOnlyList<string> names, CraftExpr expr, bool invert)
         {
@@ -519,9 +623,40 @@ namespace ItemCrafter
                 !TryGet("CurrencyFlaskQuality", out _) ||
                 !TryGet("CurrencyIdentification", out _) ||
                 !TryGet("OmenOnChaosLowestLevelMod", out _) ||
-                TryGet("CurrencyUpgradeToRare2", out _))
+                TryGet("CurrencyUpgradeToRare2", out _) ||
+                !TryResolve("CurrencyIdentification", "Metadata/Items/Currency/CurrencyIdentification", out var idn) ||
+                idn.InternalName != "CurrencyIdentification" ||
+                !TryResolve(string.Empty, "Metadata/Items/Currency/CurrencyAddModToRare3", out var perfect) ||
+                perfect.InternalName != "CurrencyAddModToRare3" ||
+                TryResolve("MapKeyTier15", "Metadata/Items/Maps/MapKeyTier15", out _) ||
+                !TryGet("CurrencyPerfectEssenceLife", out _) ||
+                !TryGet("CurrencyCorruptedEssenceHysteria", out _) ||
+                TryGet("CurrencyLesserEssenceLife", out _) ||
+                GroupOf(StepKind.Alchemy) != 0 ||
+                GroupOf(StepKind.Omen) != 1 ||
+                GroupOf(StepKind.Essence) != 2 ||
+                GroupOf(StepKind.Alloy) != 3 ||
+                GroupOf(StepKind.Catalyst) != 4 ||
+                !TryGet("CurrencyVerisiumAlloy1", out _) ||
+                TryGet("CurrencyVerisiumMetal1", out _) ||
+                !TryGet("CurrencyVerisiumAlloy13", out _) ||
+                !TryGet("CurrencyJewelleryQualityLife", out _) ||
+                !TryGet("CurrencyJewelQualityLife", out _) ||
+                TryGet("CurrencyIncursionJewelleryQuality", out _))
             {
                 throw new InvalidOperationException("catalog");
+            }
+
+            var lastGroup = -1;
+            foreach (var row in All)
+            {
+                var group = GroupOf(row.Kind);
+                if (group < lastGroup)
+                {
+                    throw new InvalidOperationException("catalog groups");
+                }
+
+                lastGroup = group;
             }
 
             if (IsEligible(StepKind.Alchemy, Rarity.Rare, 4, false, 6) ||
@@ -556,9 +691,27 @@ namespace ItemCrafter
                 !IsEligible(StepKind.Quality, Rarity.Rare, 4, false, 6, 10) ||
                 IsEligible(StepKind.Quality, Rarity.Rare, 4, false, 6, 20) ||
                 Clicks(StepKind.Quality, 0, 6, 15) != 5 ||
+                ClampQuality(6) != 20 ||
+                ClampQuality(80) != 75 ||
+                !IsEligible(StepKind.Quality, Rarity.Rare, 4, false, 40, 20) ||
+                IsEligible(StepKind.Quality, Rarity.Rare, 4, false, 40, 40) ||
+                Clicks(StepKind.Quality, 0, 40, 10) != 30 ||
                 IsEligible(StepKind.Identify, Rarity.Rare, 4, false, 6, 0, true) ||
                 !IsEligible(StepKind.Identify, Rarity.Rare, 4, false, 6, 0, false) ||
-                !IsEligible(StepKind.Identify, Rarity.Normal, 0, true, 6, 0, false))
+                !IsEligible(StepKind.Identify, Rarity.Normal, 0, true, 6, 0, false) ||
+                IsEligible(StepKind.Essence, Rarity.Magic, 2, false, 6) ||
+                IsEligible(StepKind.Essence, Rarity.Rare, 4, true, 6) ||
+                IsEligible(StepKind.Essence, Rarity.Rare, 0, false, 6) ||
+                !IsEligible(StepKind.Essence, Rarity.Rare, 4, false, 6) ||
+                Clicks(StepKind.Essence, 4, 6, 0) != 1 ||
+                !IsEligible(StepKind.Alloy, Rarity.Rare, 4, false, 6) ||
+                IsEligible(StepKind.Alloy, Rarity.Magic, 2, false, 6) ||
+                Clicks(StepKind.Alloy, 4, 6, 0) != 1 ||
+                !IsEligible(StepKind.Catalyst, Rarity.Rare, 4, false, 6, 10) ||
+                IsEligible(StepKind.Catalyst, Rarity.Rare, 4, false, 6, 20) ||
+                Clicks(StepKind.Catalyst, 0, 6, 15) != 5 ||
+                !IsEligible(StepKind.Catalyst, Rarity.Rare, 4, false, 50, 20) ||
+                Clicks(StepKind.Catalyst, 0, 50, 20) != 30)
             {
                 throw new InvalidOperationException("craft rules");
             }
@@ -571,6 +724,11 @@ namespace ItemCrafter
                 CanApply(MustGet("CurrencyArmourQuality"), "Metadata/Items/Maps/Waystone15") ||
                 !CanApply(MustGet("CurrencyWeaponQuality"), "Metadata/Items/Weapons/TwoHandWeapons/Bows/Bow") ||
                 CanApply(MustGet("CurrencyWeaponQuality"), "Metadata/Items/Weapons/OneHandWeapons/Wands/Wand") ||
+                !CanApply(MustGet("CurrencyJewelleryQualityLife"), "Metadata/Items/Rings/Foo") ||
+                CanApply(MustGet("CurrencyJewelleryQualityLife"), "Metadata/Items/Armours/BodyArmours/Foo") ||
+                CanApply(MustGet("CurrencyJewelleryQualityLife"), "Metadata/Items/Jewels/Foo") ||
+                !CanApply(MustGet("CurrencyJewelQualityLife"), "Metadata/Items/Jewels/Foo") ||
+                CanApply(MustGet("CurrencyJewelQualityLife"), "Metadata/Items/Rings/Foo") ||
                 !MatchesConds(["Foo", "Bar"], new CraftExpr { All = false, Items = { new() { Mod = "Foo" }, new() { Mod = "Nope" } } }, false) ||
                 MatchesConds(["Foo"], new CraftExpr { Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, false) ||
                 !MatchesConds(["Foo"], new CraftExpr { Items = { new() { Mod = "Foo" }, new() { Mod = "Bar" } } }, true) ||
@@ -628,11 +786,35 @@ namespace ItemCrafter
             return false;
         }
 
+        private static bool MatchesCatalystItem(string internalName, string path)
+        {
+            if (internalName.StartsWith("CurrencyJewelleryQuality", StringComparison.OrdinalIgnoreCase))
+            {
+                return IsJewellery(path);
+            }
+
+            if (internalName.StartsWith("CurrencyJewelQuality", StringComparison.OrdinalIgnoreCase))
+            {
+                return IsJewel(path);
+            }
+
+            return false;
+        }
+
         private static bool IsArtificerItem(string path) =>
             IsArmour(path) || IsMartialWeapon(path) || IsWand(path) || IsStaff(path);
 
         private static bool IsArmour(string path) =>
             path.Contains("Armours", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsJewellery(string path) =>
+            path.Contains("Rings", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("Amulets", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("Belts", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsJewel(string path) =>
+            path.Contains("/Jewels/", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("Items/Jewels", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsFlask(string path) =>
             path.Contains("Flask", StringComparison.OrdinalIgnoreCase);
