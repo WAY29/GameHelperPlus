@@ -37,6 +37,7 @@ namespace StashUtilityPlus
         private readonly List<Slot> slots = new();
         private List<HighlightRule>? dragList;
         private int dragRule = -1;
+        private int openAdded = -1;
         private string modComboFilter = string.Empty;
         private string SettingPath => Path.Join(this.DllDirectory, "config", "settings.txt");
 
@@ -131,6 +132,7 @@ namespace StashUtilityPlus
             if (ImGui.SmallButton(this.PluginText.T("settings.add_rule", "Add rule")))
             {
                 this.Settings.Rules.Add(this.NewRule());
+                this.openAdded = this.Settings.Rules.Count - 1;
             }
 
             for (var i = 0; i < this.Settings.Rules.Count; i++)
@@ -141,22 +143,44 @@ namespace StashUtilityPlus
                 ImGui.SameLine();
                 ImGui.Checkbox("##on", ref rule.Enabled);
                 ImGui.SameLine();
-                ImGui.SetNextItemWidth(180);
-                ImGui.InputText("##name", ref rule.Name, 64);
+                ImGui.ColorEdit4("##hc", ref rule.Color, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.AlphaBar);
+                ImGui.SameLine();
+                if (i == this.openAdded)
+                {
+                    ImGui.SetNextItemOpen(true);
+                    this.openAdded = -1;
+                }
+
+                var open = ImGui.TreeNodeEx(
+                    "##rule",
+                    ImGuiTreeNodeFlags.AllowOverlap,
+                    this.RuleHeader(rule).Replace("%", "%%"));
                 ImGui.SameLine();
                 if (this.IconButton("##del", DrawXIcon))
                 {
+                    if (open)
+                    {
+                        ImGui.TreePop();
+                    }
+
                     this.Settings.Rules.RemoveAt(i);
                     ImGui.PopID();
                     break;
                 }
 
+                if (!open)
+                {
+                    ImGui.PopID();
+                    continue;
+                }
+
+                ImGui.SetNextItemWidth(180);
+                ImGui.InputText("##name", ref rule.Name, 64);
                 this.DrawJoin(rule.When);
                 this.DrawGroupItems(rule.When);
                 this.DrawTypeRow(rule);
                 this.DrawHighlightRow(rule);
-
-                ImGui.Separator();
+                ImGui.TreePop();
                 ImGui.PopID();
             }
         }
@@ -212,31 +236,102 @@ namespace StashUtilityPlus
             }
         }
 
+        private string RuleHeader(HighlightRule rule)
+        {
+            var name = string.IsNullOrWhiteSpace(rule.Name)
+                ? this.PluginText.T("settings.new_rule", "新规则")
+                : rule.Name;
+            var sum = BuildSummary(
+                rule.When,
+                rule.TabletTypes,
+                rule.Action,
+                this.ShortMod,
+                id => this.TypeLabel(id, id),
+                this.ActionLabel);
+            return string.IsNullOrEmpty(sum) ? name : name + "  " + sum;
+        }
+
+        private string ShortMod(string id)
+        {
+            var s = this.ModPreview(id);
+            return s.Length <= 14 ? s : s[..14] + "…";
+        }
+
+        private string ActionLabel(int a) => a switch
+        {
+            1 => this.PluginText.T("settings.arrow_tl", "左上"),
+            2 => this.PluginText.T("settings.arrow_tr", "右上"),
+            3 => this.PluginText.T("settings.arrow_bl", "左下"),
+            4 => this.PluginText.T("settings.arrow_br", "右下"),
+            _ => this.PluginText.T("settings.border", "边框"),
+        };
+
+        internal static string BuildSummary(
+            RuleExpr? when,
+            List<string>? types,
+            int action,
+            Func<string, string> modName,
+            Func<string, string> typeName,
+            Func<int, string> actionName)
+        {
+            var parts = new List<string>();
+            AppendConds(when, parts, modName);
+            if (types != null)
+            {
+                foreach (var t in types)
+                {
+                    if (!string.IsNullOrWhiteSpace(t))
+                    {
+                        parts.Add(typeName(t));
+                    }
+                }
+            }
+
+            parts.Add(actionName(action));
+            return string.Join(" · ", parts);
+        }
+
+        private static void AppendConds(RuleExpr? expr, List<string> parts, Func<string, string> modName)
+        {
+            if (expr == null)
+            {
+                return;
+            }
+
+            if (expr.Items is { Count: > 0 })
+            {
+                foreach (var child in expr.Items)
+                {
+                    AppendConds(child, parts, modName);
+                }
+
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(expr.Mod))
+            {
+                return;
+            }
+
+            var name = modName(expr.Mod);
+            parts.Add(expr.Not ? "!" + name : name);
+        }
+
         private void DrawHighlightRow(HighlightRule rule)
         {
-            var labels = new[]
-            {
-                this.PluginText.T("settings.border", "边框"),
-                this.PluginText.T("settings.arrow_tl", "左上"),
-                this.PluginText.T("settings.arrow_tr", "右上"),
-                this.PluginText.T("settings.arrow_bl", "左下"),
-                this.PluginText.T("settings.arrow_br", "右下"),
-            };
-            for (var a = 0; a < labels.Length; a++)
+            for (var a = 0; a < 5; a++)
             {
                 if (a > 0)
                 {
                     ImGui.SameLine();
                 }
 
-                if (this.Chip("act" + a, labels[a], rule.Action == a))
+                if (this.Chip("act" + a, this.ActionLabel(a), rule.Action == a))
                 {
                     rule.Action = a;
                 }
             }
 
-            ImGui.SameLine();
-            ImGui.ColorEdit4("##c", ref rule.Color, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.AlphaBar);
             ImGui.SameLine();
             ImGui.SetNextItemWidth(80);
             if (rule.Action == 0)
@@ -745,6 +840,33 @@ namespace StashUtilityPlus
                 TypeMatch(new List<string> { "BreachAugment" }, "AbyssAugment"))
             {
                 throw new InvalidOperationException("type");
+            }
+
+            CheckSummary();
+        }
+
+        private static void CheckSummary()
+        {
+            var when = new RuleExpr
+            {
+                Items =
+                {
+                    new RuleExpr { Mod = "A" },
+                    new RuleExpr { Mod = "B", Not = true },
+                    new RuleExpr { Items = { new RuleExpr { Mod = "C" } } },
+                    new RuleExpr(),
+                },
+            };
+            var text = BuildSummary(when, ["BreachAugment"], 1, m => m, t => t, a => a.ToString());
+            if (text != "A · !B · C · BreachAugment · 1")
+            {
+                throw new InvalidOperationException("summary");
+            }
+
+            var empty = BuildSummary(new RuleExpr { Items = { new RuleExpr() } }, [], 0, m => m, t => t, a => "border");
+            if (empty != "border")
+            {
+                throw new InvalidOperationException("summary");
             }
         }
 
