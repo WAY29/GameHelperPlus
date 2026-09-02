@@ -6,7 +6,6 @@ namespace GameHelper.Utils
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using GameOffsets;
@@ -70,7 +69,7 @@ namespace GameHelper.Utils
             Dictionary<string, int> result = new();
 
             var totalPatterns = Patterns.Length;
-            var isPatternFound = new bool[totalPatterns];
+            var claimed = new int[totalPatterns];
             var patternOffsets = new int[totalPatterns];
             var totalPatternsFound = 0;
 
@@ -109,7 +108,7 @@ namespace GameHelper.Utils
 
                     for (var k = 0; k < totalPatterns; k++)
                     {
-                        if (isPatternFound[k])
+                        if (Volatile.Read(ref claimed[k]) != 0)
                         {
                             continue;
                         }
@@ -149,20 +148,20 @@ namespace GameHelper.Utils
 
                         if (!isAnyByteDifferent)
                         {
-                            Interlocked.Increment(ref totalPatternsFound);
-                            isPatternFound[k] = true;
-                            patternOffsets[k] = currentOffset + j;
-                        }
-                    }
+                            // Overlapping chunks can match the same pattern twice. Claim once;
+                            // a double-count used to throw "non-unique pattern" and kill the
+                            // FindStaticAddresses coroutine, leaving GameNotLoaded until restart.
+                            if (Interlocked.CompareExchange(ref claimed[k], 1, 0) != 0)
+                            {
+                                continue;
+                            }
 
-                    if (totalPatternsFound >= totalPatterns)
-                    {
-                        state2.Break();
-                        state1.Break();
-                        if (!isPatternFound.All(k => k))
-                        {
-                            throw new Exception(
-                                "There is a non-unique pattern. Kindly fix the patterns.");
+                            patternOffsets[k] = currentOffset + j;
+                            if (Interlocked.Increment(ref totalPatternsFound) >= totalPatterns)
+                            {
+                                state2.Break();
+                                state1.Break();
+                            }
                         }
                     }
                 });

@@ -31,6 +31,7 @@ namespace GameHelper
         private bool showSelectGameMenu = false;
         private bool closeForcefully = false;
         private bool userPickedProcess = false;
+        private int windowHandleMisses;
 
         /// <summary>
         ///     Initializes a new instance of the <see cref="GameProcess" /> class.
@@ -276,17 +277,26 @@ namespace GameHelper
                 bool shouldClose = false;
                 try
                 {
-                    // Have to check MainWindowHandle because
-                    // sometime HasExited returns false even when game isn't running..
+                    // HasExited can stay false after the game is gone, so hwnd==0 is an extra
+                    // signal — but a live client also drops MainWindowHandle during fullscreen
+                    // / DXGI flips. Require several misses before detaching.
                     if (this.Information == null ||
                         this.Information.HasExited ||
-                        this.Information.MainWindowHandle.ToInt64() <= 0x00 ||
                         this.closeForcefully)
                     {
                         shouldClose = true;
                     }
+                    else if (this.Information.MainWindowHandle.ToInt64() <= 0x00)
+                    {
+                        this.windowHandleMisses++;
+                        if (this.windowHandleMisses >= 5)
+                        {
+                            shouldClose = true;
+                        }
+                    }
                     else
                     {
+                        this.windowHandleMisses = 0;
                         this.UpdateIsForeground();
                         this.UpdateWindowRectangle();
                     }
@@ -323,28 +333,44 @@ namespace GameHelper
             while (true)
             {
                 yield return new Wait(GameHelperEvents.OnOpened);
-                var baseAddress = this.Address;
-                if (baseAddress == IntPtr.Zero)
+                while (this.Handle != null && !this.Handle.IsClosed && !this.Handle.IsInvalid)
                 {
-                    continue;
-                }
+                    var baseAddress = this.Address;
+                    var mainModule = this.Information?.MainModule;
+                    if (baseAddress == IntPtr.Zero || mainModule == null)
+                    {
+                        yield return new Wait(1d);
+                        continue;
+                    }
 
-                var mainModule = this.Information.MainModule;
-                if (mainModule == null)
-                {
-                    continue;
-                }
+                    Exception? scanError = null;
+                    try
+                    {
+                        var procSize = mainModule.ModuleMemorySize;
+                        var patternsInfo = PatternFinder.Find(this.Handle, baseAddress, procSize);
+                        this.StaticAddresses.Clear();
+                        foreach (var patternInfo in patternsInfo)
+                        {
+                            var offsetDataValue = this.Handle.ReadMemory<int>(baseAddress + patternInfo.Value);
+                            var address = baseAddress + patternInfo.Value + offsetDataValue + 0x04;
+                            this.StaticAddresses[patternInfo.Key] = address;
+                        }
 
-                var procSize = mainModule.ModuleMemorySize;
-                var patternsInfo = PatternFinder.Find(this.Handle, baseAddress, procSize);
-                foreach (var patternInfo in patternsInfo)
-                {
-                    var offsetDataValue = this.Handle.ReadMemory<int>(baseAddress + patternInfo.Value);
-                    var address = baseAddress + patternInfo.Value + offsetDataValue + 0x04;
-                    this.StaticAddresses[patternInfo.Key] = address;
-                }
+                        CoroutineHandler.RaiseEvent(this.OnStaticAddressFound);
+                    }
+                    catch (Exception ex)
+                    {
+                        scanError = ex;
+                    }
 
-                CoroutineHandler.RaiseEvent(this.OnStaticAddressFound);
+                    if (scanError == null)
+                    {
+                        break;
+                    }
+
+                    Console.WriteLine($"[GameProcess.FindStaticAddresses] {scanError.Message}");
+                    yield return new Wait(2d);
+                }
             }
         }
 
@@ -353,6 +379,7 @@ namespace GameHelper
         /// </summary>
         private bool Open()
         {
+            this.windowHandleMisses = 0;
             this.Handle?.Dispose();
             this.Handle = new SafeMemoryHandle(this.Information.Id);
             if (this.Handle.IsInvalid)
