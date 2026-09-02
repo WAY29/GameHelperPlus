@@ -72,6 +72,9 @@ player_status_effect.txt
 GameHelper/native/oo2core.dll
 tmp-ggpk/
 
+# Local RE dumps of third-party bins (do not commit)
+tmp/
+
 # Secrets
 *.token
 .env
