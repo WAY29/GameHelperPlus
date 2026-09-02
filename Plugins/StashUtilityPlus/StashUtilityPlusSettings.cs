@@ -7,6 +7,8 @@ namespace StashUtilityPlus
     public sealed class RuleExpr
     {
         public string Mod = string.Empty;
+        /// <summary>Empty = affix condition. Else a waystone stat id.</summary>
+        public string Stat = string.Empty;
         public bool Not;
         public bool All = true;
         public int? CountMin;
@@ -18,6 +20,8 @@ namespace StashUtilityPlus
     {
         public string Name = "新规则";
         public bool Enabled = true;
+        /// <summary>0 tablet, 1 waystone.</summary>
+        public int Kind;
         public RuleExpr When = new();
         /// <summary>Empty = all tablet types.</summary>
         public List<string> TabletTypes = new();

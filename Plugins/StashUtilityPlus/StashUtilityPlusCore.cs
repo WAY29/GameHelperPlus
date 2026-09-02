@@ -1,10 +1,12 @@
 namespace StashUtilityPlus
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.IO;
     using System.Numerics;
     using System.Reflection;
+    using System.Text.RegularExpressions;
     using GameHelper;
     using GameHelper.Data;
     using GameHelper.Localization;
@@ -14,6 +16,7 @@ namespace StashUtilityPlus
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameHelper.Utils;
     using GameOffsets.Natives;
+    using GameOffsets.Objects.Components;
     using GameOffsets.Objects.UiElement;
     using ImGuiNET;
     using Newtonsoft.Json;
@@ -29,10 +32,22 @@ namespace StashUtilityPlus
         };
         private static readonly int[] InventoryPath = { 5, 36 };
 
+        private static readonly FieldInfo? CompAddrs =
+            typeof(Entity).GetField("componentAddresses", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly Dictionary<string, int> NoStats = new();
+        private static readonly string[] StatIds =
+            ["tier", "revives", "rarity", "pack", "monsterrarity", "effect", "drop", "explicits"];
+        private static readonly Regex WaystoneTierRx = new(
+            @"(?:MapKeyTier|Waystone(?:Tier)?|Tier|階級|阶级)\s*(\d+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private object? handle;
         private MethodInfo? readPtr;
         private MethodInfo? readUi;
         private MethodInfo? readVec;
+        private MethodInfo? readModsOff;
+        private MethodInfo? readStatVec;
+        private MethodInfo? readInt;
 
         private readonly List<Slot> slots = new();
         private List<HighlightRule>? dragList;
@@ -45,13 +60,16 @@ namespace StashUtilityPlus
         {
             public required Vector2 Pos;
             public required Vector2 Size;
+            public required int Kind;
             public required string TypeId;
             public required List<string> ModNames;
+            public Dictionary<string, int> Stats = NoStats;
         }
 
         private readonly record struct ModInfo(string Id, string English, string ZhCN, string ZhTW);
 
         private static ModInfo[] Mods { get; set; } = [];
+        private static ModInfo[] WayMods { get; set; } = [];
         private static ModInfo[] Tablets { get; set; } = [];
 
         [Flags]
@@ -92,7 +110,9 @@ namespace StashUtilityPlus
             {
                 rule.When ??= new RuleExpr();
                 rule.When.Items ??= new List<RuleExpr>();
+                rule.When.Stat ??= string.Empty;
                 rule.TabletTypes ??= new List<string>();
+                rule.Kind = Math.Clamp(rule.Kind, 0, 1);
                 rule.Action = Math.Clamp(rule.Action, 0, 4);
             }
         }
@@ -129,9 +149,16 @@ namespace StashUtilityPlus
                 this.Settings.AffixLanguage = affixLang;
             }
 
-            if (ImGui.SmallButton(this.PluginText.T("settings.add_rule", "Add rule")))
+            if (ImGui.SmallButton(this.PluginText.T("settings.add_tablet", "Add tablet")))
             {
-                this.Settings.Rules.Add(this.NewRule());
+                this.Settings.Rules.Add(this.NewRule(0));
+                this.openAdded = this.Settings.Rules.Count - 1;
+            }
+
+            ImGui.SameLine();
+            if (ImGui.SmallButton(this.PluginText.T("settings.add_waystone", "Add waystone")))
+            {
+                this.Settings.Rules.Add(this.NewRule(1));
                 this.openAdded = this.Settings.Rules.Count - 1;
             }
 
@@ -176,9 +203,24 @@ namespace StashUtilityPlus
 
                 ImGui.SetNextItemWidth(180);
                 ImGui.InputText("##name", ref rule.Name, 64);
+                if (this.Chip("k0", this.PluginText.T("settings.kind_tablet", "石碑"), rule.Kind == 0))
+                {
+                    rule.Kind = 0;
+                }
+
+                ImGui.SameLine();
+                if (this.Chip("k1", this.PluginText.T("settings.kind_waystone", "换界石"), rule.Kind == 1))
+                {
+                    rule.Kind = 1;
+                }
+
                 this.DrawJoin(rule.When);
-                this.DrawGroupItems(rule.When);
-                this.DrawTypeRow(rule);
+                this.DrawGroupItems(rule.When, rule.Kind == 1);
+                if (rule.Kind == 0)
+                {
+                    this.DrawTypeRow(rule);
+                }
+
                 this.DrawHighlightRow(rule);
                 ImGui.TreePop();
                 ImGui.PopID();
@@ -203,9 +245,10 @@ namespace StashUtilityPlus
             }
         }
 
-        private HighlightRule NewRule() => new()
+        private HighlightRule NewRule(int kind) => new()
         {
             Name = this.PluginText.T("settings.new_rule", "新规则"),
+            Kind = kind,
             When = { Items = { new RuleExpr() } },
         };
 
@@ -238,18 +281,35 @@ namespace StashUtilityPlus
 
         private string RuleHeader(HighlightRule rule)
         {
+            var kind = this.PluginText.T(
+                rule.Kind == 1 ? "settings.kind_waystone" : "settings.kind_tablet",
+                rule.Kind == 1 ? "换界石" : "石碑");
             var name = string.IsNullOrWhiteSpace(rule.Name)
                 ? this.PluginText.T("settings.new_rule", "新规则")
                 : rule.Name;
             var sum = BuildSummary(
                 rule.When,
-                rule.TabletTypes,
+                rule.Kind == 0 ? rule.TabletTypes : null,
                 rule.Action,
                 this.ShortMod,
                 id => this.TypeLabel(id, id),
-                this.ActionLabel);
-            return string.IsNullOrEmpty(sum) ? name : name + "  " + sum;
+                this.ActionLabel,
+                this.StatLabel);
+            return string.IsNullOrEmpty(sum) ? kind + "  " + name : kind + "  " + name + "  " + sum;
         }
+
+        private string StatLabel(string id) => id switch
+        {
+            "tier" => this.PluginText.T("settings.stat_tier", "换界石阶级"),
+            "revives" => this.PluginText.T("settings.stat_revives", "复活数"),
+            "rarity" => this.PluginText.T("settings.stat_rarity", "换界石物品稀有度"),
+            "pack" => this.PluginText.T("settings.stat_pack", "怪物群大小"),
+            "monsterrarity" => this.PluginText.T("settings.stat_monster_rarity", "怪物稀有度"),
+            "effect" => this.PluginText.T("settings.stat_effect", "怪物效用"),
+            "drop" => this.PluginText.T("settings.stat_drop", "换界石掉落几率"),
+            "explicits" => this.PluginText.T("settings.stat_explicits", "词缀数"),
+            _ => id,
+        };
 
         private string ShortMod(string id)
         {
@@ -272,10 +332,11 @@ namespace StashUtilityPlus
             int action,
             Func<string, string> modName,
             Func<string, string> typeName,
-            Func<int, string> actionName)
+            Func<int, string> actionName,
+            Func<string, string>? statName = null)
         {
             var parts = new List<string>();
-            AppendConds(when, parts, modName);
+            AppendConds(when, parts, modName, statName);
             if (types != null)
             {
                 foreach (var t in types)
@@ -291,7 +352,11 @@ namespace StashUtilityPlus
             return string.Join(" · ", parts);
         }
 
-        private static void AppendConds(RuleExpr? expr, List<string> parts, Func<string, string> modName)
+        private static void AppendConds(
+            RuleExpr? expr,
+            List<string> parts,
+            Func<string, string> modName,
+            Func<string, string>? statName)
         {
             if (expr == null)
             {
@@ -302,9 +367,23 @@ namespace StashUtilityPlus
             {
                 foreach (var child in expr.Items)
                 {
-                    AppendConds(child, parts, modName);
+                    AppendConds(child, parts, modName, statName);
                 }
 
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expr.Stat))
+            {
+                var name = (statName ?? (s => s))(expr.Stat);
+                var range = (expr.CountMin, expr.CountMax) switch
+                {
+                    (int a, int b) => $"{a}-{b}",
+                    (int a, null) => $"≥{a}",
+                    (null, int b) => $"≤{b}",
+                    _ => string.Empty,
+                };
+                parts.Add((expr.Not ? "!" : string.Empty) + name + range);
                 return;
             }
 
@@ -313,8 +392,8 @@ namespace StashUtilityPlus
                 return;
             }
 
-            var name = modName(expr.Mod);
-            parts.Add(expr.Not ? "!" + name : name);
+            var affix = modName(expr.Mod);
+            parts.Add(expr.Not ? "!" + affix : affix);
         }
 
         private void DrawHighlightRow(HighlightRule rule)
@@ -427,11 +506,11 @@ namespace StashUtilityPlus
             }
         }
 
-        private static bool DrawOptInt(string id, ref int? value)
+        private static bool DrawOptInt(string id, ref int? value, int maxVal = 99)
         {
             var buf = value is int n ? n.ToString() : string.Empty;
-            ImGui.SetNextItemWidth(36);
-            ImGui.InputText(id, ref buf, 4);
+            ImGui.SetNextItemWidth(maxVal > 99 ? 44 : 36);
+            ImGui.InputText(id, ref buf, maxVal > 99 ? 5u : 4u);
             var active = ImGui.IsItemActive();
             if (string.IsNullOrWhiteSpace(buf))
             {
@@ -439,13 +518,13 @@ namespace StashUtilityPlus
             }
             else if (int.TryParse(buf, out var parsed) && parsed >= 0)
             {
-                value = active ? parsed : Math.Clamp(parsed, 0, 99);
+                value = active ? parsed : Math.Clamp(parsed, 0, maxVal);
             }
 
             return active;
         }
 
-        private void DrawGroupItems(RuleExpr group)
+        private void DrawGroupItems(RuleExpr group, bool waystone)
         {
             group.Items ??= new List<RuleExpr>();
             for (var i = 0; i < group.Items.Count; i++)
@@ -464,14 +543,35 @@ namespace StashUtilityPlus
                     }
 
                     ImGui.Indent();
-                    this.DrawGroupItems(item);
+                    this.DrawGroupItems(item, waystone);
                     ImGui.Unindent();
                 }
                 else
                 {
-                    this.DrawCondOp(ref item.Not);
-                    ImGui.SameLine();
-                    this.DrawModCombo(ref item.Mod);
+                    this.DrawCondOp(item, waystone);
+                    if (string.IsNullOrEmpty(item.Stat))
+                    {
+                        ImGui.SameLine();
+                        this.DrawModCombo(ref item.Mod, waystone);
+                    }
+                    else
+                    {
+                        ImGui.SameLine();
+                        ImGui.AlignTextToFramePadding();
+                        ImGui.Text(this.PluginText.T("settings.min", "min"));
+                        ImGui.SameLine();
+                        var minActive = DrawOptInt("##smin", ref item.CountMin, 999);
+                        ImGui.SameLine();
+                        ImGui.AlignTextToFramePadding();
+                        ImGui.Text(this.PluginText.T("settings.max", "max"));
+                        ImGui.SameLine();
+                        var maxActive = DrawOptInt("##smax", ref item.CountMax, 999);
+                        if (!minActive && !maxActive && item.CountMin is int min && item.CountMax is int max && max < min)
+                        {
+                            item.CountMax = min;
+                        }
+                    }
+
                     ImGui.SameLine();
                     if (this.IconButton("##delCond", DrawXIcon))
                     {
@@ -496,17 +596,57 @@ namespace StashUtilityPlus
             }
         }
 
-        private void DrawCondOp(ref bool not)
+        private void DrawCondOp(RuleExpr item, bool waystone)
         {
-            ImGui.SetNextItemWidth(88);
-            var op = not ? 1 : 0;
-            if (ImGui.Combo("##condOp", ref op, [this.PluginText.T("settings.cond_has", "Has affix"), this.PluginText.T("settings.cond_not", "Lacks affix")], 2))
+            var labels = waystone
+                ? new[]
+                {
+                    this.PluginText.T("settings.cond_has", "Has affix"),
+                    this.PluginText.T("settings.cond_not", "Lacks affix"),
+                    this.StatLabel("tier"),
+                    this.StatLabel("revives"),
+                    this.StatLabel("rarity"),
+                    this.StatLabel("pack"),
+                    this.StatLabel("monsterrarity"),
+                    this.StatLabel("effect"),
+                    this.StatLabel("drop"),
+                    this.StatLabel("explicits"),
+                }
+                : new[]
+                {
+                    this.PluginText.T("settings.cond_has", "Has affix"),
+                    this.PluginText.T("settings.cond_not", "Lacks affix"),
+                };
+            var op = 0;
+            if (!string.IsNullOrEmpty(item.Stat))
             {
-                not = op == 1;
+                var idx = Array.IndexOf(StatIds, item.Stat);
+                op = idx >= 0 ? idx + 2 : 0;
             }
+            else if (item.Not)
+            {
+                op = 1;
+            }
+
+            ImGui.SetNextItemWidth(waystone ? 220 : 88);
+            if (!ImGui.Combo("##condOp", ref op, labels, labels.Length))
+            {
+                return;
+            }
+
+            if (op <= 1)
+            {
+                item.Stat = string.Empty;
+                item.Not = op == 1;
+                return;
+            }
+
+            item.Not = false;
+            item.Mod = string.Empty;
+            item.Stat = StatIds[op - 2];
         }
 
-        private void DrawModCombo(ref string id)
+        private void DrawModCombo(ref string id, bool waystone)
         {
             var hint = this.PluginText.T("settings.mod_hint", "contains affix");
             var text = string.IsNullOrEmpty(id) ? string.Empty : this.ModPreview(id);
@@ -531,7 +671,7 @@ namespace StashUtilityPlus
 
             ImGui.SetNextItemWidth(240f);
             ImGui.InputTextWithHint("##filter", hint, ref this.modComboFilter, 128);
-            foreach (var mod in FilterMods(this.modComboFilter))
+            foreach (var mod in FilterMods(this.modComboFilter, waystone))
             {
                 var selected = mod.Id.Equals(id, StringComparison.OrdinalIgnoreCase);
                 if (ImGui.Selectable($"{this.ModPreview(mod.Id)}##{mod.Id}", selected))
@@ -555,19 +695,16 @@ namespace StashUtilityPlus
                 return this.PluginText.T("settings.mod_hint", "contains affix");
             }
 
-            var overlay = OverlayLocalization.CurrentLanguage;
-            foreach (var mod in Mods)
+            if (TryCatalog(id, out var hit))
             {
-                if (mod.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
-                {
-                    return PickName(
-                        mod.English,
-                        mod.ZhCN,
-                        mod.ZhTW,
-                        this.Settings.AffixLanguage,
-                        overlay == OverlayLanguage.ChineseTraditional,
-                        overlay == OverlayLanguage.ChineseSimplified);
-                }
+                var overlay = OverlayLocalization.CurrentLanguage;
+                return PickName(
+                    hit.English,
+                    hit.ZhCN,
+                    hit.ZhTW,
+                    this.Settings.AffixLanguage,
+                    overlay == OverlayLanguage.ChineseTraditional,
+                    overlay == OverlayLanguage.ChineseSimplified);
             }
 
             return id;
@@ -642,7 +779,10 @@ namespace StashUtilityPlus
             var dl = ImGui.GetBackgroundDrawList();
             foreach (var rule in this.Settings.Rules)
             {
-                if (!rule.Enabled || !TypeMatch(rule.TabletTypes, slot.TypeId) || !Match(rule.When, slot.ModNames))
+                if (!rule.Enabled ||
+                    slot.Kind != rule.Kind ||
+                    (rule.Kind == 0 && !TypeMatch(rule.TabletTypes, slot.TypeId)) ||
+                    !Match(rule.When, slot.ModNames, slot.Stats))
                 {
                     continue;
                 }
@@ -719,7 +859,7 @@ namespace StashUtilityPlus
                 Math.Max(1f, 1.5f * scale));
         }
 
-        internal static bool Match(RuleExpr expr, IReadOnlyList<string> names)
+        internal static bool Match(RuleExpr expr, IReadOnlyList<string> names, IReadOnlyDictionary<string, int>? stats = null)
         {
             if (expr.Items.Count > 0)
             {
@@ -727,7 +867,7 @@ namespace StashUtilityPlus
                 {
                     foreach (var child in expr.Items)
                     {
-                        if (!Match(child, names))
+                        if (!Match(child, names, stats))
                         {
                             return false;
                         }
@@ -739,13 +879,21 @@ namespace StashUtilityPlus
                 var n = 0;
                 foreach (var child in expr.Items)
                 {
-                    if (Match(child, names))
+                    if (Match(child, names, stats))
                     {
                         n++;
                     }
                 }
 
                 return n >= (expr.CountMin ?? 1) && (expr.CountMax is not int max || n <= max);
+            }
+
+            if (!string.IsNullOrWhiteSpace(expr.Stat))
+            {
+                var v = 0;
+                _ = stats != null && stats.TryGetValue(expr.Stat, out v);
+                var ok = (expr.CountMin is not int min || v >= min) && (expr.CountMax is not int max || v <= max);
+                return expr.Not ? !ok : ok;
             }
 
             var has = HasMod(names, expr.Mod);
@@ -779,7 +927,18 @@ namespace StashUtilityPlus
         private static bool TryCatalog(string itemName, out ModInfo mod)
         {
             var id = FamilyId(itemName);
-            foreach (var row in Mods)
+            if (FindMod(Mods, id, out mod) || FindMod(WayMods, id, out mod))
+            {
+                return true;
+            }
+
+            mod = default;
+            return false;
+        }
+
+        private static bool FindMod(ModInfo[] rows, string id, out ModInfo mod)
+        {
+            foreach (var row in rows)
             {
                 if (row.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
                 {
@@ -843,6 +1002,7 @@ namespace StashUtilityPlus
             }
 
             CheckSummary();
+            CheckWaystone();
         }
 
         private static void CheckSummary()
@@ -867,6 +1027,47 @@ namespace StashUtilityPlus
             if (empty != "border")
             {
                 throw new InvalidOperationException("summary");
+            }
+
+            var stats = BuildSummary(
+                new RuleExpr { Items = { new RuleExpr { Stat = "tier", CountMin = 15 }, new RuleExpr { Stat = "rarity", CountMin = 30, CountMax = 80 } } },
+                null,
+                0,
+                m => m,
+                t => t,
+                a => "border");
+            if (stats != "tier≥15 · rarity30-80 · border")
+            {
+                throw new InvalidOperationException("summary");
+            }
+        }
+
+        private static void CheckWaystone()
+        {
+            if (!IsWaystone("Metadata/Items/Maps/MapKeyTier15", "MapKeyTier15") ||
+                !IsWaystone("Metadata/Items/Waystones/Waystone11", "Waystone11") ||
+                IsWaystone("Metadata/Items/TowerAugment/BreachAugment", "BreachAugment") ||
+                ParseWaystoneTier(string.Empty, "Metadata/Items/Maps/MapKeyTier15", "MapKeyTier15") != 15 ||
+                ParseWaystoneTier("Waystone 11", string.Empty, "Waystone11") != 11)
+            {
+                throw new InvalidOperationException("waystone");
+            }
+
+            var stats = new Dictionary<string, int> { ["tier"] = 15, ["rarity"] = 40 };
+            if (!Match(new RuleExpr { Stat = "tier", CountMin = 15 }, [], stats) ||
+                Match(new RuleExpr { Stat = "tier", CountMin = 16 }, [], stats) ||
+                !Match(new RuleExpr { Stat = "rarity", CountMin = 30, CountMax = 50 }, [], stats) ||
+                Match(new RuleExpr { Stat = "rarity", CountMin = 50 }, [], stats) ||
+                !Match(
+                    new RuleExpr { Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Stat = "tier", CountMin = 15 } } },
+                    ["A"],
+                    stats) ||
+                Match(
+                    new RuleExpr { Items = { new RuleExpr { Mod = "A" }, new RuleExpr { Stat = "tier", CountMin = 16 } } },
+                    ["A"],
+                    stats))
+            {
+                throw new InvalidOperationException("waystone-match");
             }
         }
 
@@ -1224,7 +1425,8 @@ namespace StashUtilityPlus
             }
 
             var internalName = item.TryGetComponent<Base>(out var b) ? b.InternalName ?? string.Empty : string.Empty;
-            if (!IsTablet(path, internalName))
+            var waystone = IsWaystone(path, internalName);
+            if (!waystone && !IsTablet(path, internalName))
             {
                 return;
             }
@@ -1233,10 +1435,17 @@ namespace StashUtilityPlus
             {
                 Pos = pos,
                 Size = size,
-                TypeId = TabletType(path, internalName),
+                Kind = waystone ? 1 : 0,
+                TypeId = waystone ? "waystone" : TabletType(path, internalName),
                 ModNames = ReadModNames(item),
+                Stats = waystone ? this.ReadWayStats(item, path, internalName) : NoStats,
             });
         }
+
+        internal static bool IsWaystone(string path, string internalName) =>
+            path.Contains("Waystone", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("MapKey", StringComparison.OrdinalIgnoreCase) ||
+            internalName.Contains("Waystone", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsTablet(string path, string internalName) =>
             !string.IsNullOrEmpty(TabletType(path, internalName)) ||
@@ -1370,6 +1579,7 @@ namespace StashUtilityPlus
 
             var methods = this.handle.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             MethodInfo? genericRead = null;
+            MethodInfo? genericVec = null;
             foreach (var m in methods)
             {
                 if (m.Name == "ReadMemory" && m.IsGenericMethod && m.GetParameters().Length == 1)
@@ -1379,17 +1589,21 @@ namespace StashUtilityPlus
 
                 if (m.Name == "ReadStdVector" && m.IsGenericMethod)
                 {
-                    this.readVec = m.MakeGenericMethod(typeof(IntPtr));
+                    genericVec = m;
                 }
             }
 
-            if (genericRead == null || this.readVec == null)
+            if (genericRead == null || genericVec == null)
             {
                 return false;
             }
 
             this.readPtr = genericRead.MakeGenericMethod(typeof(IntPtr));
             this.readUi = genericRead.MakeGenericMethod(typeof(UiElementBaseOffset));
+            this.readModsOff = genericRead.MakeGenericMethod(typeof(ModsOffsets));
+            this.readInt = genericRead.MakeGenericMethod(typeof(int));
+            this.readVec = genericVec.MakeGenericMethod(typeof(IntPtr));
+            this.readStatVec = genericVec.MakeGenericMethod(typeof(StatArrayStruct));
             return true;
         }
 
@@ -1401,6 +1615,130 @@ namespace StashUtilityPlus
 
         private IntPtr[] ReadVec(StdVector v) =>
             this.readVec!.Invoke(this.handle, new object[] { v }) as IntPtr[] ?? Array.Empty<IntPtr>();
+
+        private int ReadInt(IntPtr addr) =>
+            this.readInt!.Invoke(this.handle, new object[] { addr }) is int n ? n : 0;
+
+        private Dictionary<string, int> ReadWayStats(Item item, string path, string internalName)
+        {
+            var name = item.TryGetComponent<Base>(out var b) ? b.BaseItemName ?? string.Empty : string.Empty;
+            var stats = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["tier"] = ParseWaystoneTier(name, path, internalName),
+            };
+            if (!item.TryGetComponent<Mods>(out var mods, shouldCache: false) || mods.Address == IntPtr.Zero)
+            {
+                return stats;
+            }
+
+            var explicitCount = mods.ExplicitMods.Count;
+            stats["explicits"] = explicitCount;
+            var revives = Math.Max(0, Math.Min(5, 6 - explicitCount));
+            ReadRevive(mods.ImplicitMods, ref revives);
+            ReadRevive(mods.ExplicitMods, ref revives);
+            ReadRevive(mods.EnchantMods, ref revives);
+            stats["revives"] = revives;
+
+            var fromMods = this.ReadModStats(mods);
+            stats["rarity"] = StatVal(fromMods, 8206);
+            stats["pack"] = StatVal(fromMods, 8207);
+            stats["monsterrarity"] = StatVal(fromMods, 8208);
+            stats["effect"] = StatVal(fromMods, 8209);
+            stats["drop"] = StatVal(fromMods, 8210) + this.ReadQuality(item);
+            return stats;
+        }
+
+        private static void ReadRevive(List<(string name, (float value0, float value1) values)> mods, ref int revives)
+        {
+            foreach (var mod in mods)
+            {
+                if (string.IsNullOrEmpty(mod.name) ||
+                    !mod.name.Contains("revive", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var raw = float.IsNaN(mod.values.value0) ? mod.values.value1 : mod.values.value0;
+                if (!float.IsNaN(raw))
+                {
+                    revives = (int)raw;
+                }
+            }
+        }
+
+        private Dictionary<int, int> ReadModStats(Mods mods)
+        {
+            var stats = new Dictionary<int, int>();
+            if (this.readModsOff == null || this.readStatVec == null || mods.Address == IntPtr.Zero)
+            {
+                return stats;
+            }
+
+            try
+            {
+                if (this.readModsOff.Invoke(this.handle, new object[] { mods.Address }) is not ModsOffsets data)
+                {
+                    return stats;
+                }
+
+                if (this.readStatVec.Invoke(this.handle, new object[] { data.Details0.StatsFromMods }) is not StatArrayStruct[] rows)
+                {
+                    return stats;
+                }
+
+                foreach (var row in rows)
+                {
+                    stats[row.key] = row.value;
+                }
+            }
+            catch
+            {
+            }
+
+            return stats;
+        }
+
+        private int ReadQuality(Item item)
+        {
+            if (this.readInt == null ||
+                CompAddrs?.GetValue(item) is not ConcurrentDictionary<string, IntPtr> dict ||
+                !dict.TryGetValue("Quality", out var addr) ||
+                addr == IntPtr.Zero)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return this.ReadInt(addr + 0x18);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private static int StatVal(Dictionary<int, int> stats, int key) =>
+            stats.TryGetValue(key, out var v) ? v : 0;
+
+        internal static int ParseWaystoneTier(string name, string path, string internalName)
+        {
+            foreach (var text in new[] { internalName, path, name })
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    continue;
+                }
+
+                var match = WaystoneTierRx.Match(text);
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var tier))
+                {
+                    return tier;
+                }
+            }
+
+            return 0;
+        }
 
         private static Item? ReadItem(IntPtr addr)
         {
@@ -1440,28 +1778,33 @@ namespace StashUtilityPlus
             loadedExtracted = ItemCatalog.ExtractedUtc;
             loadedNames = ItemCatalog.NamesUtc;
             var named = new List<ModInfo>();
+            var ways = new List<ModInfo>();
             foreach (var row in ItemCatalog.SnapshotMods())
             {
-                if (string.IsNullOrEmpty(row.Id))
-                {
-                    continue;
-                }
-
-                if (!row.Id.StartsWith("Tower", StringComparison.Ordinal) ||
+                if (string.IsNullOrEmpty(row.Id) ||
                     row.Id.Contains("Implicit", StringComparison.Ordinal) ||
                     string.IsNullOrEmpty(row.English))
                 {
                     continue;
                 }
 
-                named.Add(new ModInfo(
+                var info = new ModInfo(
                     row.Id,
                     row.English,
                     string.IsNullOrEmpty(row.ZhCn) ? row.English : row.ZhCn,
-                    string.IsNullOrEmpty(row.ZhTw) ? row.English : row.ZhTw));
+                    string.IsNullOrEmpty(row.ZhTw) ? row.English : row.ZhTw);
+                if (row.Id.StartsWith("Tower", StringComparison.Ordinal))
+                {
+                    named.Add(info);
+                }
+                else if (row.Id.StartsWith("Map", StringComparison.Ordinal))
+                {
+                    ways.Add(info);
+                }
             }
 
             Mods = named.ToArray();
+            WayMods = ways.ToArray();
 
             var tablets = new List<ModInfo>();
             foreach (var row in ItemCatalog.ItemsWherePathContains("/TowerAugment/"))
@@ -1490,11 +1833,11 @@ namespace StashUtilityPlus
                 _ => overlayZhHant ? zhtw : overlayZh ? zhcn : en,
             };
 
-        private static List<ModInfo> FilterMods(string query)
+        private static List<ModInfo> FilterMods(string query, bool waystone)
         {
             var q = query.Trim();
             var hits = new List<ModInfo>();
-            foreach (var mod in Mods)
+            foreach (var mod in waystone ? WayMods : Mods)
             {
                 if (q.Length == 0 ||
                     Contains(mod.Id, q) ||
