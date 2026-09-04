@@ -20,7 +20,7 @@ namespace StashUtilityPlus
     {
         public string Name = "新规则";
         public bool Enabled = true;
-        /// <summary>0 tablet, 1 waystone.</summary>
+        /// <summary>0 tablet, 1 waystone, 2 generic.</summary>
         public int Kind;
         public RuleExpr When = new();
         /// <summary>Empty = all tablet types.</summary>
@@ -36,6 +36,8 @@ namespace StashUtilityPlus
     {
         /// <summary>0 overlay, 1 English, 2 zh-CN, 3 zh-Hant.</summary>
         public int AffixLanguage;
+        /// <summary>Mod reread interval while a generic rule is enabled. 0 = every frame.</summary>
+        public int GenericScanMs = 500;
         public List<HighlightRule> Rules = new();
     }
 }

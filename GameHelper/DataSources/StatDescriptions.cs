@@ -10,6 +10,8 @@ namespace GameHelper.Data
         private const int ModStat1Offset = 30;
         private const int ModStat1MinOffset = 126;
         private const int ModStat1MaxOffset = 130;
+        // ponytail: Mods.dat +120 domain; 10/11 = live map mods. Revisit if row layout changes.
+        private const int ModDomainOffset = 120;
 
         private static readonly Regex Quoted = new("\"([^\"]*)\"", RegexOptions.Compiled);
         private static readonly Regex Tag = new(@"\[(?:[^|\]]+\|)?([^\]]+)\]", RegexOptions.Compiled);
@@ -61,12 +63,22 @@ namespace GameHelper.Data
                     continue;
                 }
 
+                var rowEnd = 4 + ((i + 1) * rowSize);
+                if (row + ModDomainOffset + 4 <= rowEnd)
+                {
+                    var domain = BitConverter.ToInt32(modsDat.Slice(row + ModDomainOffset, 4));
+                    if (domain is 10 or 11 || mod.Domain == 0)
+                    {
+                        mod.Domain = domain;
+                    }
+                }
+
                 if (!string.IsNullOrEmpty(mod.English))
                 {
                     continue;
                 }
 
-                if (row + ModStat1Offset + 4 > 4 + ((i + 1) * rowSize))
+                if (row + ModStat1Offset + 4 > rowEnd)
                 {
                     continue;
                 }

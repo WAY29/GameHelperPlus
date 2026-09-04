@@ -27,6 +27,8 @@ namespace GameHelper.Data
         public string English { get; set; } = string.Empty;
         public string ZhCn { get; set; } = string.Empty;
         public string ZhTw { get; set; } = string.Empty;
+        /// <summary>Mods.datc64 +120. 10/11 = live map mods. Schema may move this offset.</summary>
+        public int Domain { get; set; }
     }
 
     public sealed class CatalogArea
