@@ -67,14 +67,12 @@ namespace CurrencyArbitrage
             UiElementBaseOffset.StringIdPtrOff,
         };
         private const int TextOff = UiElementBaseOffset.NameWStringOff;
-        private const int ItemOff = UiElementBaseOffset.ItemPtrOff;
 
         private object? handle;
         private MethodInfo? readUi;
         private MethodInfo? readVec;
         private MethodInfo? readWs;
         private MethodInfo? readStr;
-        private MethodInfo? readPtr;
         private readonly Dictionary<string, string> names = new(StringComparer.OrdinalIgnoreCase);
         private DateTime namesUtc;
 
@@ -122,7 +120,6 @@ namespace CurrencyArbitrage
             this.readUi = readMem.MakeGenericMethod(typeof(UiElementBaseOffset));
             this.readVec = readVecGen.MakeGenericMethod(typeof(IntPtr));
             this.readWs = readMem.MakeGenericMethod(typeof(StdWString));
-            this.readPtr = readMem.MakeGenericMethod(typeof(IntPtr));
         }
 
         public ExchangeRead Read(bool dump)
@@ -845,7 +842,7 @@ namespace CurrencyArbitrage
         {
             try
             {
-                if (this.readPtr!.Invoke(this.handle, [element + ItemOff]) is not IntPtr item ||
+                if (!PluginUiElementReflection.TryFindItemPtr(element, out var item) ||
                     !PluginUiElementReflection.TryValidateItemAddress(item, out var path, out _))
                 {
                     return string.Empty;
