@@ -418,8 +418,8 @@
                 allCenters[nd.GridPosition] = nu.Position + nu.Size * 0.5f;
             }
 
-            bool ritualLineMode = Read<byte>(atlasUi.Address + 0x637) != 0;
-            ritualHoverGrid = nodeCache.Where(node => node.State == AtlasNodeState.AccessibleNow)
+            bool ritualLineMode = Read<byte>(atlasUi.Address + PanelLineModeOffset) != 0;
+            ritualHoverGrid = nodeCache.Where(node => CanStartRitualLine(node))
                 .Select(node => (Node: node, Ui: atlasUi[node.Index]))
                 .Where(entry => entry.Ui != null && ImGui.GetMousePos().X >= entry.Ui.Position.X &&
                     ImGui.GetMousePos().X <= entry.Ui.Position.X + entry.Ui.Size.X &&
@@ -429,8 +429,10 @@
             ritualPredictions = ritualLineMode && Settings.ShowRitualPrediction
                 ? BuildRitualPredictions(atlasUi.Address)
                 : EmptyRitualPredictions;
+            var screenBounds = new RectangleF(0, 0, ImGui.GetIO().DisplaySize.X, ImGui.GetIO().DisplaySize.Y);
+            screenBounds.Inflate(64f, 64f);
             if (ritualLineMode && Settings.ShowRitualPlanner)
-                BuildPlannerChains(atlasUi.Address);
+                BuildPlannerChains(atlasUi.Address, allCenters, screenBounds);
 
             var towers = new HashSet<string>(
                 Settings.MapGroups
@@ -466,8 +468,6 @@
                 // Off-screen labels/badges are culled (nothing to draw); a margin keeps
                 // partially-visible labels alive. Lines below are drawn before this cull so
                 // off-screen citadel/tower/search targets still get their line.
-                var screenBounds = new RectangleF(0, 0, ImGui.GetIO().DisplaySize.X, ImGui.GetIO().DisplaySize.Y);
-                screenBounds.Inflate(64f, 64f);
                 var graphOffset = new Vector2(Settings.AtlasGraphOffsetX, Settings.AtlasGraphOffsetY) * uiScale;
 
                 // Apply graph offset to routing centers so all lines share
@@ -743,13 +743,19 @@
                 if (ritualPredictions.Count > 0)
                 {
                     drawList.ChannelsSetCurrent(ChannelLabels);
+                    var predCol = ImGuiHelper.Color(new Vector4(0.25f, 1f, 0.35f, 1f));
                     foreach (var prediction in ritualPredictions)
                     {
                         if (!allCenters.TryGetValue(prediction.Key, out var center))
                             continue;
-                        var size = ImGui.CalcTextSize(prediction.Value);
-                        drawList.AddText(center - new Vector2(size.X * 0.5f, size.Y + 18f * uiScale),
-                            ImGuiHelper.Color(new Vector4(0.25f, 1f, 0.35f, 1f)), prediction.Value);
+                        var lines = prediction.Value.Split('\n');
+                        float y = center.Y - 18f * uiScale;
+                        for (int i = lines.Length - 1; i >= 0; i--)
+                        {
+                            var size = ImGui.CalcTextSize(lines[i]);
+                            y -= size.Y;
+                            drawList.AddText(new Vector2(center.X - size.X * 0.5f, y), predCol, lines[i]);
+                        }
                     }
                 }
 
@@ -985,16 +991,29 @@
             }
         }
 
+        private static bool RitualLineBlocked(in NodeData nd) =>
+            nd.State == AtlasNodeState.CompletedBase
+            || nd.RitualSpecial
+            || string.Equals(nd.Type, "unique", StringComparison.OrdinalIgnoreCase)
+            || nd.Tags.Contains("tower", StringComparer.OrdinalIgnoreCase)
+            || nd.Tags.Contains("hideout", StringComparer.OrdinalIgnoreCase);
+
+        private static bool CanStartRitualLine(in NodeData nd) => !RitualLineBlocked(nd);
+
+        // 0.5.5: node grid 0x320→0x310 (-0x10). Dat-row ptr sat 0x10 before grid, so 0x300→0x2F0.
+        private const int NodeDatRowPtrOffset = 0x2F0;
+        private const int DatRowSpecialCategoryOffset = 0x7C;
+
         private static bool IsRitualSpecialNode(IntPtr address)
         {
-            // yokkenUA found this by following the game's ritual-line reach check: node+0x300
-            // points to the per-map data row, whose category at +0x7C is zero for normal maps.
-            // The game rejects every nonzero category (unique maps, hideouts, towers, citadels,
-            // and league bosses), making this authoritative compared with guessing from map tags.
+            // yokkenUA: node dat-row +0x7C category id. 0 = normal; nonzero = unique/tower/
+            // hideout/citadel/boss. The game's reach check refuses any nonzero category.
             if (address == IntPtr.Zero)
-                return true;
-            var row = Read<IntPtr>(address + 0x300);
-            return row == IntPtr.Zero || Read<int>(row + 0x7C) != 0;
+                return false;
+            var row = Read<IntPtr>(address + NodeDatRowPtrOffset);
+            if (row == IntPtr.Zero)
+                return false;
+            return Read<int>(row + DatRowSpecialCategoryOffset) != 0;
         }
 
         private void DrawUnchartedLeylines(ImDrawListPtr drawList, UiElementBase atlasUi, RectangleF panelRect,

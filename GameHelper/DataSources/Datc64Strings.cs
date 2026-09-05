@@ -295,6 +295,37 @@ namespace GameHelper.Data
             return sb.ToString();
         }
 
+        public static List<CatalogRitualLineMod> ParseRitualLineMods(ReadOnlySpan<byte> data)
+        {
+            var rows = new List<CatalogRitualLineMod>();
+            if (!TryDatHeader(data, out var count, out var rowSize, out _) || rowSize < 40)
+            {
+                return rows;
+            }
+
+            const int none = unchecked((int)0xFEFEFEFE);
+            for (var i = 0; i < count; i++)
+            {
+                var o = 4 + (i * rowSize);
+                if (o + 40 > data.Length)
+                {
+                    break;
+                }
+
+                var cond = BitConverter.ToInt32(data.Slice(o + 20, 4));
+                var stat = rowSize >= 40 ? BitConverter.ToInt32(data.Slice(o + 36, 4)) : none;
+                rows.Add(new CatalogRitualLineMod
+                {
+                    Row = i,
+                    W = BitConverter.ToInt32(data.Slice(o + 16, 4)),
+                    Cond = cond == none ? 0 : cond,
+                    Stat = stat == none ? 0 : stat,
+                });
+            }
+
+            return rows;
+        }
+
         private static void SelfCheck()
         {
             static byte[] Utf16(params string[] parts)
@@ -357,6 +388,22 @@ namespace GameHelper.Data
             if (items[0].ZhTw != "Chaos Orb TW")
             {
                 throw new InvalidOperationException("datc64 zh-tw items");
+            }
+
+            var ritual = new byte[4 + 52 + 8];
+            BitConverter.GetBytes(1).CopyTo(ritual, 0);
+            BitConverter.GetBytes(65000).CopyTo(ritual, 4 + 16);
+            BitConverter.GetBytes(unchecked((int)0xFEFEFEFE)).CopyTo(ritual, 4 + 20);
+            BitConverter.GetBytes(unchecked((int)0xFEFEFEFE)).CopyTo(ritual, 4 + 36);
+            for (var i = 4 + 52; i < ritual.Length; i++)
+            {
+                ritual[i] = 0xBB;
+            }
+
+            var ritualRows = ParseRitualLineMods(ritual);
+            if (ritualRows.Count != 1 || ritualRows[0].W != 65000 || ritualRows[0].Cond != 0)
+            {
+                throw new InvalidOperationException("datc64 ritual line mods");
             }
         }
 

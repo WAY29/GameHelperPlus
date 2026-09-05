@@ -46,6 +46,17 @@ namespace GameHelper.Data
         public string ZhTw { get; set; } = string.Empty;
     }
 
+    public sealed class CatalogRitualLineMod
+    {
+        public int Row { get; set; }
+        public int W { get; set; }
+        public int Cond { get; set; }
+        public int Stat { get; set; }
+        public string English { get; set; } = string.Empty;
+        public string ZhCn { get; set; } = string.Empty;
+        public string ZhTw { get; set; } = string.Empty;
+    }
+
     public static class ItemCatalog
     {
         private static readonly object Gate = new();
@@ -58,6 +69,7 @@ namespace GameHelper.Data
         private static Dictionary<string, CatalogText> itemI18n = new(StringComparer.OrdinalIgnoreCase);
         private static Dictionary<string, CatalogText> modI18n = new(StringComparer.OrdinalIgnoreCase);
         private static Dictionary<string, CatalogText> areaI18n = new(StringComparer.OrdinalIgnoreCase);
+        private static List<CatalogRitualLineMod> ritualLineMods = [];
         private static DateTime extractedUtc;
         private static DateTime namesUtc;
         private static DateTime ggpkWriteUtc;
@@ -296,6 +308,15 @@ namespace GameHelper.Data
             }
         }
 
+        public static List<CatalogRitualLineMod> SnapshotRitualLineMods()
+        {
+            Touch();
+            lock (Gate)
+            {
+                return new List<CatalogRitualLineMod>(ritualLineMods);
+            }
+        }
+
         public static bool TryGetArea(string id, out CatalogArea? area)
         {
             Touch();
@@ -332,6 +353,7 @@ namespace GameHelper.Data
                 byte[] csdTablet;
                 byte[] itemsTwDat;
                 byte[] areasTwDat;
+                byte[] ritualDat;
                 using (OpenIndex(path, out var index))
                 {
                     SetProgress(1, 8, "read");
@@ -345,6 +367,7 @@ namespace GameHelper.Data
                     areasTwDat = TryReadDat(index, "Data/Balance/Traditional Chinese/WorldAreas.datc64");
                     SetProgress(4, 8, "read");
                     artDat = ReadDat(index, "Data/Balance/ItemVisualIdentity.datc64");
+                    ritualDat = TryReadDat(index, "Data/Balance/RitualAtlasLineMods.datc64");
                     SetProgress(5, 8, "read");
                     csdMain = TryReadDat(index, "Data/StatDescriptions/stat_descriptions.csd");
                     csdMap = TryReadDat(index, "Data/StatDescriptions/map_stat_descriptions.csd");
@@ -367,6 +390,7 @@ namespace GameHelper.Data
                 Dictionary<string, CatalogText> itemLoc;
                 Dictionary<string, CatalogText> modLoc;
                 Dictionary<string, CatalogText> areaLoc;
+                List<CatalogRitualLineMod> previousRitual;
                 DateTime previousNamesUtc;
                 lock (Gate)
                 {
@@ -376,6 +400,7 @@ namespace GameHelper.Data
                     itemLoc = itemI18n;
                     modLoc = modI18n;
                     areaLoc = areaI18n;
+                    previousRitual = ritualLineMods;
                     previousNamesUtc = namesUtc;
                 }
 
@@ -429,6 +454,28 @@ namespace GameHelper.Data
 
                 Datc64Strings.OverlayAreaZhTw(areas, areasTwDat);
 
+                var ritual = Datc64Strings.ParseRitualLineMods(ritualDat);
+                foreach (var row in ritual)
+                {
+                    foreach (var old in previousRitual)
+                    {
+                        if (old.Row != row.Row || old.W != row.W)
+                        {
+                            continue;
+                        }
+
+                        row.English = old.English;
+                        row.ZhCn = old.ZhCn;
+                        row.ZhTw = old.ZhTw;
+                        if (row.Stat == 0)
+                        {
+                            row.Stat = old.Stat;
+                        }
+
+                        break;
+                    }
+                }
+
                 SetProgress(7, 8, "parse");
                 SetProgress(8, 8, "save");
                 SaveAndApply(new Snapshot
@@ -443,6 +490,7 @@ namespace GameHelper.Data
                     ItemI18n = itemLoc,
                     ModI18n = modLoc,
                     AreaI18n = areaLoc,
+                    RitualLineMods = ritual,
                 });
             }
             catch (Exception ex)
@@ -762,6 +810,7 @@ namespace GameHelper.Data
                 itemI18n = snapshot.ItemI18n ?? itemI18n;
                 modI18n = snapshot.ModI18n ?? modI18n;
                 areaI18n = snapshot.AreaI18n ?? areaI18n;
+                ritualLineMods = snapshot.RitualLineMods ?? [];
                 lastError = string.Empty;
                 extractedUtc = snapshot.ExtractedUtc;
                 namesUtc = snapshot.NamesUtc;
@@ -875,6 +924,7 @@ namespace GameHelper.Data
             public Dictionary<string, CatalogText> ItemI18n { get; set; } = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, CatalogText> ModI18n { get; set; } = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, CatalogText> AreaI18n { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+            public List<CatalogRitualLineMod> RitualLineMods { get; set; } = [];
         }
 
         private static void ApplyItemLoc(
