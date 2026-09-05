@@ -6,6 +6,7 @@ namespace SekhemaHelper
     using GameHelper.RemoteEnums;
     using GameHelper.RemoteObjects.Components;
     using GameHelper.Utils;
+    using GameOffsets.Objects.UiElement;
     using ImGuiNET;
     using Newtonsoft.Json;
     using System;
@@ -36,7 +37,7 @@ namespace SekhemaHelper
         private int honourScanMax;
 
         // --- UITree navigation: index path primary, Flags-fingerprint fallback (docs/uitree-guide.md §2b) ---
-        // Child indices jump on game patches; each element's Flags field (+0x180) encodes its stable
+        // Child indices jump on game patches; each element's Flags field (+0x168 on 0.5.5) encodes its stable
         // "role". Ideally we'd navigate purely by fp (like RunecraftHelper.WalkFp), but here the
         // fingerprints are GENERIC containers (0x..F1 at every level) and the terminals are WEAK (water
         // = "any numeric text", honour = "any bar geometry"), so an fp-walk could backtrack into the
@@ -44,25 +45,25 @@ namespace SekhemaHelper
         // and the harvested fp chain is the RECOVERY path used only when the index path breaks (a patch
         // shifted indices) — the stable Flags still find the element though it moved. Re-harvest the
         // chains after a client patch with the "Dump UI fingerprints" debug button.
-        private const int UiChildrenFirstOffset = 0x10;   // UiElementBase.ChildrensPtr.First (StdVector @ +0x10).
-        private const int UiElementFlagsOffset = 0x180;    // UiElementBaseOffset.Flags (uint).
-        private const int UiParentOffset = 0xB8;           // UiElementBaseOffset.ParentPtr.
-        private const int UiUnscaledSizeXOffset = 0x288;   // UiElementBaseOffset.UnscaledSize.X (float).
+        private const int UiChildrenFirstOffset = UiElementBaseOffset.ChildrensPtrOff;
+        private const int UiElementFlagsOffset = UiElementBaseOffset.FlagsOff;
+        private const int UiParentOffset = UiElementBaseOffset.ParentPtrOff;
+        private const int UiUnscaledSizeXOffset = UiElementBaseOffset.UnscaledSizeOff;
         private const uint IsVisibleMask = 0x800;          // Flags bit 0x0B — masked before fp compare.
 
         // Live Sacred Water, read from the Trial map panel's water counter text leaf.
         // Index path SekhemasTrialMapPanel -> [1][0][0][1]; displayed value is the std::wstring at
-        // leaf+0x4C0 (docs §4.7.9). -1 = not yet read (rule degrades via WeightCalculator.WaterKnown).
+        // leaf+0x490 (docs §4.7.9). -1 = not yet read (rule degrades via WeightCalculator.WaterKnown).
         // Fp chain harvested live 2026-06-23 (config\ui_fp_dump.txt); IsVisible masked at compare time.
         private static int liveWater = -1;
         private static readonly int[] WaterIndexPath = { 1, 0, 0, 1 };
         private static readonly uint[] WaterFpChain = { 0x00502EF1, 0x00502EF1, 0x00502EF3, 0x00502EE1 };
-        private const int WaterTextWStringOffset = 0x4C0;
+        private const int WaterTextWStringOffset = 0x490;
 
         // Live key counts (Bronze/Silver/Gold), read from the same map-panel water+keys container as the
         // water counter: SekhemasTrialMapPanel -> [1][0] is the container, where child[0]=water and
         // child[1|2|3] are the three key tiers; each value leaf is child[N][1] with the displayed number
-        // as a std::wstring at leaf+0x4C0 (docs re-findings-sekhema §4.6). Read while the map is open,
+        // as a std::wstring at leaf+0x490 (docs re-findings-sekhema §4.6). Read while the map is open,
         // then cached so the HUD can show them when the map is closed (like water). -1 = not yet read.
         private static int liveBronze = -1, liveSilver = -1, liveGold = -1;
         // Map-OPEN source: from SekhemasTrialMapPanel (read after the visibility gate, like water).
@@ -70,7 +71,7 @@ namespace SekhemaHelper
         private static readonly int[] SilverKeyIndexPath = { 1, 0, 2, 1 };
         private static readonly int[] GoldKeyIndexPath = { 1, 0, 3, 1 };
         // Map-CLOSED source: the bottom HUD panel GameUi.Address -> [13] (the same container that holds
-        // the honour bar at [13][5]); key tiers at [13][1|2|3][1], value wstring @ +0x4C0. Captured live
+        // the honour bar at [13][5]); key tiers at [13][1|2|3][1], value wstring @ +0x490. Captured live
         // 2026-06-25 (chest room: GameUi -> [13] -> [1|2|3] -> [1]). Read before the gate so keys show
         // while the map is closed; values are read fresh here (no staleness in a chest room).
         private static readonly int[] HudBronzeKeyIndexPath = { 13, 1, 1 };
@@ -763,7 +764,7 @@ namespace SekhemaHelper
         }
 
         // Resolve the Sacred Water counter leaf by Flags-fingerprint walk (docs §2b), then read the
-        // displayed std::wstring at +0x4C0 and parse it (strips thousands separators, e.g. "6 267").
+        // displayed std::wstring at +0x490 and parse it (strips thousands separators, e.g. "6 267").
         // Returns -1 if the leaf can't be resolved or the text isn't numeric. Panel must be populated.
         private static int ReadSacredWaterFromUi(IntPtr panelAddr)
         {
@@ -772,7 +773,7 @@ namespace SekhemaHelper
         }
 
         // Read one key-tier counter by its index path (Bronze/Silver/Gold share the water leaf layout:
-        // displayed number is the std::wstring at leaf+0x4C0). -1 if unresolved/non-numeric.
+        // displayed number is the std::wstring at leaf+0x490). -1 if unresolved/non-numeric.
         private static int ReadKeyFromUi(IntPtr root, int[] indexPath)
         {
             var leaf = ResolveByIndex(root, indexPath, out _);
@@ -791,7 +792,7 @@ namespace SekhemaHelper
             if (g >= 0) liveGold = g;
         }
 
-        // Terminal validator: a water leaf is one whose +0x4C0 std::wstring parses to a number.
+        // Terminal validator: a water leaf is one whose +0x490 std::wstring parses to a number.
         private static bool IsWaterLeaf(IntPtr leaf) =>
             ParseDigits(Mem.ReadStdWString(leaf + WaterTextWStringOffset)) >= 0;
 

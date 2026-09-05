@@ -27,25 +27,25 @@ namespace Atlas2
         // current numeric offsets.
         private const uint IsVisibleMask = 0x800;
 
-        // A selected line node has bit 20 set at widget+0x180. The child pointer at +0x3B8
-        // leads to a text element whose std::wstring at +0x4C0 already contains the game's
-        // localized Rite-mod lines.
-        private const int RitualModsChildOffset = 0x3B8;
-        private const int TextElementTextOffset = 0x4C0;
+        // A selected line node has bit 20 set at widget+0x168 (0.5.5; was 0x180). The child
+        // pointer at +0x3A0 leads to a text element whose std::wstring at +0x490 already contains
+        // the game's localized Rite-mod lines.
+        private const int RitualModsChildOffset = 0x3A0;
+        private const int TextElementTextOffset = 0x490;
 
         // Ritual state lives on the atlas node-list container: line mode is page mode 6, line id
         // is TinyMT seed word 0, and the two vectors contain clicked-but-pending and committed
-        // atlas grid coordinates respectively.
-        private const int PanelLineModeOffset = 0x637;
-        private const int PanelLineIdOffset = 0x63C;
-        private const int PanelPendingVecOffset = 0x648;
-        private const int PanelCommittedVecOffset = 0x660;
+        // atlas grid coordinates respectively. 0.5.5: panel fields -0x18.
+        private const int PanelLineModeOffset = 0x61F;
+        private const int PanelLineIdOffset = 0x624;
+        private const int PanelPendingVecOffset = 0x630;
+        private const int PanelCommittedVecOffset = 0x648;
 
         // The game binary-searches this precomputed candidate table. Each 0x44-byte entry is
         // 17 int32 values: node (x,y), followed by five (x,y,extra) candidate triples. candIdx is
         // the candidate's lexicographic rank after (0,0) sentinels and committed nodes are removed.
-        private const int PanelCandTableBeginOffset = 0x590;
-        private const int PanelCandTableEndOffset = 0x598;
+        private const int PanelCandTableBeginOffset = 0x578;
+        private const int PanelCandTableEndOffset = 0x580;
         private const int CandTableEntryStride = 0x44;
         private const int CandTableMaxCandidates = 5;
         private string RitualRollLogPathname => Path.Join(DllDirectory, "config", "ritual_roll_log.jsonl");
@@ -491,7 +491,7 @@ namespace Atlas2
         // While drawing the ritual line the game shows a header with how many maps can still
         // be picked (the first pick — the start node — consumes one). Authoritative live value,
         // so it overrides the computed 5 + additional-maps stat when readable.
-        // GameUi → [22] → [2] → [0], leaf fp 0x502EE1, wstring at +0x4C0 (found via UiExplorer).
+        // GameUi → [22] → [2] → [0], leaf fp 0x502EE1, wstring at +0x490 (found via UiExplorer).
         private static readonly int[] RitualPickCounterPath = { 22, 2, 0 };
         private const uint RitualPickCounterFp = 0x502EE1;
 

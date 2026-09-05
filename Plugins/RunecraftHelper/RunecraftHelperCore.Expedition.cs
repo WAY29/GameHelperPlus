@@ -1317,7 +1317,7 @@ namespace RunecraftHelper
 
         // Read the explosive-counter HUD's displayed number = explosives REMAINING (max − placed). RE path
         // (project-expedition-planner): widget GameUi→[97][9][17][1] → [0]→[0]→[0] → leaf; number is a
-        // std::wstring at +0x4C0 (dup at +0x390 = NameWStringOffset). Used as the controller fallback when its
+        // std::wstring at +0x490 (dup at NameWStringOffset). Used as the controller fallback when its
         // pointer reads null: total = remaining + placed-from-entities. Language-independent (just digits).
         private bool TryReadExpeditionHudRemaining(out int remaining)
         {
@@ -1329,8 +1329,8 @@ namespace RunecraftHelper
                 if (leaf == IntPtr.Zero) return false;
             }
 
-            // Counter glyphs live at +0x4C0; fall back to the +0x390 duplicate if that's empty.
-            string txt = this.ReadStdWString(leaf + 0x4C0);
+            // Counter glyphs live at +0x490; fall back to the name-wstring duplicate if that's empty.
+            string txt = this.ReadStdWString(leaf + 0x490);
             if (string.IsNullOrEmpty(txt)) txt = this.ReadStdWString(leaf + NameWStringOffset);
             if (string.IsNullOrEmpty(txt)) return false;
 

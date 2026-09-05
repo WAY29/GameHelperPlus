@@ -1,2 +1,3 @@
-RunecraftHelper rewards window keeps distance and hole info
-Map value labels default to price only; optional reward name; 2px smaller
+PoE2 0.5.5: GameStates AOB and offsets so GameNotLoaded can become InGameState
+UiElementBase / AreaInstance / map / skill-tree / atlas offsets for 0.5.5
+OffsetHelper probes GameStates while GameNotLoaded and suggests nearby FieldOffsets

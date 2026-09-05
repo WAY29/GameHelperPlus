@@ -25,7 +25,11 @@
             // </HowToFindIt>
             new (
                 "Game States",
-                "48 39 2D ^ ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 40 01 00 00"
+                // Allocator immediate (B9 xx xx xx xx) drifts across patches (0x140 -> 0x148 in 0.5.5).
+                // Wildcard it; uniqueness comes from the RIP-relative GameStates compare plus the
+                // stable post-call tail. Re-find: Ghidra string "Unable to get InGameState", or
+                // OffsetHelper Self-test / GameStateOffset auto-recovery after a failed scan.
+                "48 39 2D ^ ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F8 48 89 44 24 50"
             ),
 
             // <HowToFindIt>

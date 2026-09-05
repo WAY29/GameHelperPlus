@@ -1111,7 +1111,7 @@ namespace ItemCrafter
 
             if (this.lastHoveredSlot is { El: var el } && el != IntPtr.Zero && this.EnsureMem())
             {
-                ImGui.Text($"UI Flags=0x{this.ReadU32(el + 0x180):X8}");
+                ImGui.Text($"UI Flags=0x{this.ReadU32(el + UiElementBaseOffset.FlagsOff):X8}");
             }
 
             if (ImGui.Button("Mark omen off"))

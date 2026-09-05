@@ -39,8 +39,8 @@ namespace Atlas
 
         // Atlas connection (edge) list — a flat StdVector on the atlas-panel UiElement. Each entry
         // is {int unknown; grid Source; grid Target}; Source/Target are grid coords matched against
-        // each node's grid (node+0x320). Verified live in GameHelper2-main for PoE2 0.5.x.
-        private const int AtlasConnectionsVectorOffset = 0x5A8;
+        // each node's grid (0.5.5: node+0x310, was 0x320).
+        private const int AtlasConnectionsVectorOffset = 0x590;
 
         // fp of the "you are here" marker child (shares the node-list container fp, not the
         // map-node fp 0x542EF3). Used to locate the player's current atlas node by screen position.
@@ -74,21 +74,21 @@ namespace Atlas
         // attaches a text child at +0x3B8 whose label already holds the LOCALIZED Rite-mod lines
         // (rolled client-side, translated via stat_descriptions.csd). We just read that text.
         // See obsidian poe2/Ritual.md; Ghidra AtlasPanel_ritualLineToggleNode / FUN_140b18010.
-        private const uint RitualLineFlagMask = 0x100000u;  // node widget +0x180 bit 20 = "on the ritual line"
-        private const int RitualModsChildOffset = 0x3B8;    // ptr → text child carrying the Rite-mod lines
-        private const int TextElementTextOffset = 0x4C0;    // std::wstring on a game text element (uitree guide)
-        // Ritual-line state on the atlas panel (== the node-list container, verified live 0.5.4):
-        private const int PanelLineModeOffset = 0x637;      // u8 bool: ritual line mode (page mode 6) active
-        private const int PanelLineIdOffset = 0x63C;        // u32 line id/seed word (TinyMT input word 0)
-        private const int PanelPendingVecOffset = 0x648;    // std::vector<(i32,i32)> candidate grids
-        private const int PanelCommittedVecOffset = 0x660;  // std::vector<(i32,i32)> committed line grids
+        private const uint RitualLineFlagMask = 0x100000u;  // node widget +0x168 (was 0x180) bit 20 = "on the ritual line"
+        private const int RitualModsChildOffset = 0x3A0;    // ptr → text child carrying the Rite-mod lines
+        private const int TextElementTextOffset = 0x490;    // std::wstring on a game text element (uitree guide)
+        // Ritual-line state on the atlas panel. 0.5.5: all -0x18.
+        private const int PanelLineModeOffset = 0x61F;      // u8 bool: ritual line mode (page mode 6) active
+        private const int PanelLineIdOffset = 0x624;        // u32 line id/seed word (TinyMT input word 0)
+        private const int PanelPendingVecOffset = 0x630;    // std::vector<(i32,i32)> candidate grids
+        private const int PanelCommittedVecOffset = 0x648;  // std::vector<(i32,i32)> committed line grids
         // Precomputed next-candidate table (AtlasPanel_ritualLineNextCandidates does a binary search
         // here): std::vector begin@+0x590 / end@+0x598, entry stride 0x44 = 17 int32:
         //   [0]=nodeX [1]=nodeY, then 5 candidates × (x,y,extra) = ints [2..16]. Sorted by x<<16|y.
         // The roll's candIdx = the clicked node's rank among these 5 (minus (0,0) / already-committed)
         // sorted lexicographically by (x,y). See obsidian poe2/Ritual.md.
-        private const int PanelCandTableBeginOffset = 0x590;
-        private const int PanelCandTableEndOffset = 0x598;
+        private const int PanelCandTableBeginOffset = 0x578;
+        private const int PanelCandTableEndOffset = 0x580;
         private const int CandTableEntryStride = 0x44;   // bytes; 17 int32
         private const int CandTableMaxCandidates = 5;
         // Node widget +0x300 → per-map dat-row ptr; row +0x7C = special-map category id
@@ -1693,7 +1693,7 @@ namespace Atlas
                 if (addr == IntPtr.Zero)
                     continue;
 
-                uint f = Read<uint>(IntPtr.Add(addr, 0x180));
+                uint f = Read<uint>(IntPtr.Add(addr, NodeFlagsOffset));
                 if ((f & ~IsVisibleMask) != (AtlasMistNodeFp & ~IsVisibleMask))
                     continue;
 
@@ -2256,7 +2256,7 @@ namespace Atlas
             var wanted = new Dictionary<(int X, int Y), StdTuple2D<int>>();
             foreach (var (addr, gx, gy, cx, cy) in shipCache)
             {
-                if ((Read<uint>(IntPtr.Add(addr, 0x180)) & IsVisibleMask) != 0)
+                if ((Read<uint>(IntPtr.Add(addr, NodeFlagsOffset)) & IsVisibleMask) != 0)
                     chunkVisible.Add((cx, cy));
                 else if (!wanted.ContainsKey((cx, cy)))
                     wanted[(cx, cy)] = new StdTuple2D<int> { X = gx, Y = gy };
@@ -4617,6 +4617,7 @@ namespace Atlas
         // the atlas map-node fp). Verified live for PoE2 0.5.x.
         private const uint AtlasMapNodeFp = 0x00542EF3;
         private const uint IsVisibleMask = 0x800u;
+        private const int NodeFlagsOffset = UiElementBaseOffset.FlagsOff;
 
         // KB/Mouse: the panel is a DIRECT child of GameUi → Panel→Gate→NodeList (3 hops).
         // Controller: GameHelper auto-detects controller mode (InGameState.UiRootStructPtr == 0) and
@@ -4713,7 +4714,7 @@ namespace Atlas
                 var childAddr = container.GetChildAddress(i);
                 if (childAddr == IntPtr.Zero)
                     continue;
-                uint f = Read<uint>(IntPtr.Add(childAddr, 0x180)) & ~IsVisibleMask;
+                uint f = Read<uint>(IntPtr.Add(childAddr, NodeFlagsOffset)) & ~IsVisibleMask;
                 if (f == (AtlasMapNodeFp & ~IsVisibleMask) || f == (AtlasMistNodeFp & ~IsVisibleMask))
                     return true;
             }

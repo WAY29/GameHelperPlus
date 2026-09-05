@@ -5,6 +5,7 @@ namespace LootTracker
     using System.Reflection;
     using System.Runtime.InteropServices;
     using GameHelper;
+    using GameOffsets.Objects.UiElement;
     using ImGuiNET;
 
     // ── Experience-bar resolution by Flags fingerprint (fork-independent) ─────────────────────────
@@ -14,25 +15,23 @@ namespace LootTracker
     // backtracking. Child indices drift across game restarts/patches; the role-encoding Flags bits are
     // stable, so we match those (with the IsVisible bit masked out, since it toggles). The path is:
     //   GameUi -> {fp 0x005026F1} -> {fp 0x004426F3 = experience bar}
-    // Flags verified live on PoE2 0.5.x. Geometry math mirrors GameHelper.UiElementBase.Position/Size
-    // but is read by raw offset (not the GameOffsets struct) so it survives layout differences between
-    // forks' GameOffsets builds.
+    // Flags fingerprints re-checked on PoE2 0.5.5. Geometry math mirrors GameHelper.UiElementBase.
     public sealed partial class LootTrackerCore
     {
         private static readonly uint[] ExpBarFingerprints = { 0x005026F1, 0x004426F3 };
 
-        private const int UiChildrenOffset = 0x10;          // StdVector {first,last} of child element ptrs
-        private const int UiSelfOffset = 0x08;              // points back at the element (validity check)
-        private const int UiFlagsOffset = 0x180;
-        private const int UiRelativePositionOffset = 0x118; // StdTuple2D<float>
-        private const int UiPositionModifierOffset = 0xF0;  // StdTuple2D<float>
-        private const int UiParentPtrOffset = 0xB8;
-        private const int UiLocalScaleOffset = 0x130;       // float
-        private const int UiScaleIndexOffset = 0x18A;       // byte
-        private const int UiUnscaledSizeOffset = 0x288;     // StdTuple2D<float>
+        private const int UiChildrenOffset = UiElementBaseOffset.ChildrensPtrOff;
+        private const int UiSelfOffset = UiElementBaseOffset.SelfOff;
+        private const int UiFlagsOffset = UiElementBaseOffset.FlagsOff;
+        private const int UiRelativePositionOffset = UiElementBaseOffset.RelativePositionOff;
+        private const int UiPositionModifierOffset = UiElementBaseOffset.PositionModifierOff;
+        private const int UiParentPtrOffset = UiElementBaseOffset.ParentPtrOff;
+        private const int UiLocalScaleOffset = UiElementBaseOffset.LocalScaleMultiplierOff;
+        private const int UiScaleIndexOffset = UiElementBaseOffset.ScaleIndexOff;
+        private const int UiUnscaledSizeOffset = UiElementBaseOffset.UnscaledSizeOff;
         private const uint UiIsVisibleMask = 1u << 0x0B;    // 0x800
         private const uint UiShouldModifyPosMask = 1u << 0x0A; // 0x400
-        private const int UiNodeReadSize = 0x290;           // covers up to UnscaledSize + 8
+        private const int UiNodeReadSize = UiUnscaledSizeOffset + 8;
 
         private IntPtr resolvedExpBar;
         private DateTime nextExpBarResolveUtc = DateTime.MinValue;

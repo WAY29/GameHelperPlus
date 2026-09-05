@@ -5,12 +5,13 @@ namespace Hiveblood
     using System.Runtime.InteropServices;
     using System.Text;
     using System.Text.RegularExpressions;
+    using GameOffsets.Objects.UiElement;
 
     internal sealed class HivebloodUiScanner
     {
-        private const int UiElementChildrenOffset = 0x10;
-        private const int UiElementFlagsOffset = 0x180;
-        private const int NameWStringOffset = 0x390;
+        private const int UiElementChildrenOffset = UiElementBaseOffset.ChildrensPtrOff;
+        private const int UiElementFlagsOffset = UiElementBaseOffset.FlagsOff;
+        private const int NameWStringOffset = 0x360;
         private const uint IsVisibleMask = 0x800;
         private const int MaxNodesPerScan = 6000;
         private const int MaxDepth = 22;

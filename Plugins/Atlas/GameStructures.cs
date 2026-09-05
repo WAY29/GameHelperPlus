@@ -123,9 +123,11 @@ namespace Atlas
         /// </summary>
         public readonly string MapName => MapId ?? string.Empty;
 
-        // Per-node data block (B) field offsets, verified live for PoE2 0.5.x (FOUND.md).
-        // Status byte at B+0x2CF (right after BiomeId @ 0x2CE), bits found via --status-scan:
-        private const int StatusByteOffset = 0x2CF;
+        // Per-node data block (B) field offsets. 0.5.5: grid/biome/map-row -0x10.
+        private const int StatusByteOffset = 0x2BF;
+        private const int GridOffset = 0x310;
+        private const int BiomeIdOffset = 0x2BE;
+        private const int MapRowPtrOffset = 0x290;
         private const byte AccessibleBit = 0x01;      // bit 0 = unlocked / accessible (also set on completed)
         private const byte CompletedBit = 0x02;       // bit 1 = completed at least once
 
@@ -141,7 +143,7 @@ namespace Atlas
             // TODO(review 2026-06): reviewer says grid coords already live in the UiElement base
             // struct, so the ad-hoc +0x320 read is unnecessary — replace with a named field on
             // UiElementBaseOffset once the exact offset is confirmed in Ghidra.
-            node.GridPosition = Atlas.Read<StdTuple2D<int>>(IntPtr.Add(nodeAddr, 0x320));
+            node.GridPosition = Atlas.Read<StdTuple2D<int>>(IntPtr.Add(nodeAddr, GridOffset));
 
             // Walk the chain into the per-node data block (B).
             var a = Atlas.Read<IntPtr>(IntPtr.Add(nodeAddr, 0x10));
@@ -152,7 +154,7 @@ namespace Atlas
             if (b == IntPtr.Zero)
                 return node;
 
-            node.BiomeId = Atlas.Read<byte>(IntPtr.Add(b, 0x2CE));
+            node.BiomeId = Atlas.Read<byte>(IntPtr.Add(b, BiomeIdOffset));
 
             // Both node states come from the status byte at B+0x2CF, each bit found via Research's
             // --status-scan (bit-scan over labelled nodes for the bit that perfectly separates the
@@ -168,7 +170,7 @@ namespace Atlas
             bool completed = (status & CompletedBit) != 0;
             bool accessible = (status & AccessibleBit) != 0;
 
-            var c = Atlas.Read<IntPtr>(IntPtr.Add(b, 0x2A0));
+            var c = Atlas.Read<IntPtr>(IntPtr.Add(b, MapRowPtrOffset));
             if (c != IntPtr.Zero)
             {
                 // wrapper +0x00 → wstring header; header +0x00 → null-terminated UTF-16 buffer

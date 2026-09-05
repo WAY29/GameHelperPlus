@@ -12,6 +12,7 @@ namespace GameHelper.Ui
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameHelper.Utils;
     using GameOffsets.Natives;
+    using GameOffsets.Objects;
     using GameOffsets.Objects.Components;
     using GameOffsets.Objects.States;
     using GameOffsets.Objects.States.InGameState;
@@ -161,11 +162,14 @@ namespace GameHelper.Ui
         internal static SweepResult RunSweep(OffsetRecoveryHints? hints = null)
         {
             var result = new SweepResult { WhenLocal = DateTime.Now };
+            AddGameStateProbes(result, hints);
+
             var state = Core.States.InGameStateObject;
-            var area = state.CurrentAreaInstance;
-            if (area == null || area.Address == IntPtr.Zero)
+            var area = state?.CurrentAreaInstance;
+            if (state == null || area == null || area.Address == IntPtr.Zero)
             {
                 result.InGame = false;
+                result.Recount();
                 return result;
             }
 
@@ -244,6 +248,32 @@ namespace GameHelper.Ui
 
             result.Recount();
             return result;
+        }
+
+        // GameStates is the attach gate. Probe it even while GameNotLoaded so a drifted
+        // CurrentStatePtr / States table shows up in OffsetHelper without waiting for InGame.
+        private static void AddGameStateProbes(SweepResult result, OffsetRecoveryHints? hints)
+        {
+            if (Core.Process?.StaticAddresses == null ||
+                !Core.Process.StaticAddresses.TryGetValue("Game States", out var gsStatic) ||
+                gsStatic == IntPtr.Zero)
+            {
+                return;
+            }
+
+            result.Probes.Add(VerifyProbe(
+                "GameStateStaticOffset", typeof(GameStateStaticOffset), RootOne(gsStatic), string.Empty, false, hints));
+
+            var reader = Core.Process.Handle;
+            if (reader == null ||
+                !reader.TryReadMemory<GameStateStaticOffset>(gsStatic, out var so) ||
+                so.GameState == IntPtr.Zero)
+            {
+                return;
+            }
+
+            result.Probes.Add(VerifyProbe(
+                "GameStateOffset", typeof(GameStateOffset), RootOne(so.GameState), string.Empty, false, hints));
         }
 
         /// <summary>

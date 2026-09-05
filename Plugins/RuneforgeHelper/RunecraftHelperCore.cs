@@ -59,19 +59,15 @@ namespace RunecraftHelper
         private const int ViewportStep = 2;
         private IntPtr resolvedViewport;
 
-        // Scroll content offset of a UiElement, at +0x120 (StdTuple2D<float>, just past RelativePosition
-        // @ +0x118). On a scroll-viewport (mask) element this is the translation applied to its content
-        // child as the list scrolls (Y goes negative scrolling down); it is NOT reflected in the content
-        // child's RelativePosition/PositionModifier. Read directly here (not via GameOffsets) so the
-        // plugin stays self-contained across GH versions. Verified live on PoE2 0.5.x (docs/re-findings.md §3).
-        private const int ScrollOffsetFieldOffset = 0x120;
+        // Scroll content offset lives at PositionModifier on 0.5.5 (was +0x120).
+        private const int ScrollOffsetFieldOffset = UiElementBaseOffset.PositionModifierOff;
         // The resolved viewport's scroll offset, re-read once per frame in DrawOverlay and added to the
         // content rows' positions (see TryGetUnscaledPosition).
         private Vector2 viewportScrollOffset;
 
-        private const int NameWStringOffset = 0x390;
-        private const int UiElementChildrenOffset = 0x10;
-        private const int UiElementFlagsOffset = 0x180;
+        private const int NameWStringOffset = 0x360;
+        private const int UiElementChildrenOffset = UiElementBaseOffset.ChildrensPtrOff;
+        private const int UiElementFlagsOffset = UiElementBaseOffset.FlagsOff;
         private const int IsVisibleBit = 0x0B;
         private const uint IsVisibleMask = 1u << IsVisibleBit; // = 0x800
 

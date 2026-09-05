@@ -146,7 +146,7 @@ namespace GameHelper.Ui
                     DrawInteractChecklist();
                     DrawUiPanelFinder();
 
-                    if (lastSweep is { InGame: true })
+                    if (lastSweep is { Probes.Count: > 0 })
                     {
                         DrawBucket("Degraded", Red, Eng.ProbeVerdict.Degraded, showDetail: true, defaultOpen: true);
                         DrawBucket("Unverifiable (no anchor field — needs manual / Ghidra)", Yellow, Eng.ProbeVerdict.Unverifiable, showDetail: true, defaultOpen: false);
@@ -248,14 +248,17 @@ namespace GameHelper.Ui
         {
             if (lastSweep == null)
             {
-                ImGui.TextColored(Grey, "No sweep yet — press \"Run sweep\" while in-game.");
+                ImGui.TextColored(Grey, "No sweep yet — press \"Run sweep\". GameStates probes work even before InGame.");
                 return;
             }
 
             if (!lastSweep.InGame)
             {
                 ImGui.TextColored(Grey, $"Not in game (no area instance). Last attempt {lastSweep.WhenLocal:HH:mm:ss}.");
-                return;
+                if (lastSweep.Probes.Count > 0)
+                {
+                    ImGui.TextDisabled("GameStates probes still ran — if stuck on GameNotLoaded, check Degraded / Self-test.");
+                }
             }
 
             ImGui.TextColored(Green, $"{lastSweep.Intact} intact");
