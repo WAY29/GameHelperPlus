@@ -15,6 +15,7 @@ namespace GameHelper.Ui
     using GameOffsets.Objects;
     using GameOffsets.Objects.Components;
     using GameOffsets.Objects.States;
+    using GameOffsets.Objects.FilesStructures;
     using GameOffsets.Objects.States.InGameState;
     using GameOffsets.Objects.UiElement;
 
@@ -245,6 +246,7 @@ namespace GameHelper.Ui
             result.Probes.Add(VerifyProbe("InGameStateOffset", typeof(InGameStateOffset), RootOne(state.Address), string.Empty, false, hints));
             result.Probes.Add(VerifyProbe("AreaInstanceOffsets", typeof(AreaInstanceOffsets), RootOne(area.Address), string.Empty, false, hints));
             result.Probes.Add(VerifyProbe("UiElementBaseOffset", typeof(UiElementBaseOffset), GatherUiRoots(), "Self", false, hints));
+            AddWorldAreaProbes(result, state.CurrentWorldInstance, hints);
 
             result.Recount();
             return result;
@@ -274,6 +276,34 @@ namespace GameHelper.Ui
 
             result.Probes.Add(VerifyProbe(
                 "GameStateOffset", typeof(GameStateOffset), RootOne(so.GameState), string.Empty, false, hints));
+        }
+
+        private static void AddWorldAreaProbes(SweepResult result, WorldData? world, OffsetRecoveryHints? hints)
+        {
+            if (world == null || world.Address == IntPtr.Zero)
+            {
+                return;
+            }
+
+            result.Probes.Add(VerifyProbe(
+                "WorldDataOffset", typeof(WorldDataOffset), RootOne(world.Address), string.Empty, false, hints));
+
+            var reader = Core.Process.Handle;
+            if (reader != null &&
+                reader.TryReadMemory<WorldDataOffset>(world.Address, out var wd) &&
+                wd.WorldAreaDetailsPtr != IntPtr.Zero)
+            {
+                result.Probes.Add(VerifyProbe(
+                    "WorldAreaDetailsStruct", typeof(WorldAreaDetailsStruct), RootOne(wd.WorldAreaDetailsPtr),
+                    string.Empty, false, hints));
+            }
+
+            if (world.AreaDetails != null && world.AreaDetails.Address != IntPtr.Zero)
+            {
+                result.Probes.Add(VerifyProbe(
+                    "WorldAreaDatOffsets", typeof(WorldAreaDatOffsets), RootOne(world.AreaDetails.Address),
+                    string.Empty, false, hints));
+            }
         }
 
         /// <summary>

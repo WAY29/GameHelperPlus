@@ -113,6 +113,20 @@ namespace GameHelper.Plugin
             return true;
         }
 
+        public static bool TryFindItemPtr(IntPtr element, out IntPtr item)
+        {
+            item = IntPtr.Zero;
+            if (element == IntPtr.Zero || Core.Process?.Handle == null)
+            {
+                return false;
+            }
+
+            return Core.Process.Handle.TryReadMemory<IntPtr>(element + UiElementBaseOffset.ItemPtrOff, out var ptr) &&
+                   ptr != IntPtr.Zero &&
+                   TryValidateItemAddress(ptr, out _, out _) &&
+                   (item = ptr) != IntPtr.Zero;
+        }
+
         /// <summary>
         ///     Resolves a UI element rectangle directly from its raw parent chain.
         ///     Plugin-created parent caches are intentionally empty, so relying on

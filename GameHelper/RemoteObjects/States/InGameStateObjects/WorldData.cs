@@ -6,11 +6,14 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Numerics;
     using Coroutine;
     using GameHelper.CoroutineEvents;
     using GameHelper.RemoteObjects.FilesStructures;
+    using GameHelper.Utils;
     using GameOffsets.Natives;
+    using GameOffsets.Objects.FilesStructures;
     using GameOffsets.Objects.States.InGameState;
     using ImGuiNET;
 
@@ -20,6 +23,8 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     public class WorldData : RemoteObjectBase
     {
         private IntPtr areaDetailsPtrCache = IntPtr.Zero;
+        private int worldAreaRowOffset = WorldAreaDetailsStruct.WorldAreaDetailsRowPtrOff;
+        private bool worldAreaRowRecovered;
         /// <summary>
         ///     Wrapper for the World-to-Screen matrix. Wrapped in a sealed record
         ///     so we can swap it atomically via Volatile.Write — a 64-byte struct
@@ -141,6 +146,11 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         internal override void ToImGui()
         {
             base.ToImGui();
+            ImGui.Text($"WorldAreaDetailsRowPtr: wrapper+0x{this.worldAreaRowOffset:X} " +
+                       (this.worldAreaRowRecovered ? "(recovered, see offset-recovery.log)" : "(configured)"));
+            ImGui.Text($"Area Id: {this.AreaDetails.Id}");
+            ImGui.Text($"Area Name: {this.AreaDetails.Name}");
+            ImGui.Text($"IsHideout: {this.AreaDetails.IsHideout}  IsTown: {this.AreaDetails.IsTown}");
             if (ImGui.TreeNode("WindowToScreenMatrix"))
             {
                 var d = System.Threading.Volatile.Read(ref this.matrixSnap).M;
@@ -165,14 +175,99 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         {
             var reader = Core.Process.Handle;
             var data = reader.ReadMemory<WorldDataOffset>(this.Address);
-            if (this.areaDetailsPtrCache != data.WorldAreaDetailsPtr)
+            var wrapper = data.WorldAreaDetailsPtr;
+            if (this.areaDetailsPtrCache != wrapper || !WorldAreaDat.IsWorldAreaId(this.AreaDetails.Id))
             {
-                var areaInfo = reader.ReadMemory<WorldAreaDetailsStruct>(data.WorldAreaDetailsPtr);
-                this.AreaDetails.Address = areaInfo.WorldAreaDetailsRowPtr;
-                this.areaDetailsPtrCache = data.WorldAreaDetailsPtr;
+                var resolved = ResolveWorldAreaRow(reader, wrapper);
+                this.AreaDetails.Address = resolved.Row;
+                this.worldAreaRowOffset = resolved.Offset;
+                this.worldAreaRowRecovered = resolved.Recovered;
+                this.areaDetailsPtrCache = wrapper;
+                if (resolved.Row != IntPtr.Zero)
+                {
+                    WriteOffsetRecoveryLog(resolved.Offset, resolved.Recovered);
+                }
             }
 
             System.Threading.Volatile.Write(ref this.matrixSnap, new MatrixSnap(data.CameraStructurePtr.WorldToScreenMatrix));
+        }
+
+        private readonly record struct RowResolve(IntPtr Row, int Offset, bool Recovered);
+
+        // Configured FieldOffset first, then ±0x200. Hits go to offset-recovery.log to pin next patch.
+        private static RowResolve ResolveWorldAreaRow(SafeMemoryHandle reader, IntPtr wrapper)
+        {
+            const int configuredOff = WorldAreaDetailsStruct.WorldAreaDetailsRowPtrOff;
+            if (wrapper == IntPtr.Zero)
+            {
+                return new RowResolve(IntPtr.Zero, configuredOff, false);
+            }
+
+            var configured = IntPtr.Zero;
+            if (reader.TryReadMemory<WorldAreaDetailsStruct>(wrapper, out var areaInfo))
+            {
+                configured = areaInfo.WorldAreaDetailsRowPtr;
+                if (LooksLikeWorldAreaRow(reader, configured))
+                {
+                    return new RowResolve(configured, configuredOff, false);
+                }
+            }
+
+            const int radius = 0x200;
+            var best = IntPtr.Zero;
+            var bestAt = -1;
+            var bestDist = int.MaxValue;
+            for (var at = 0; at <= radius; at += IntPtr.Size)
+            {
+                if (!reader.TryReadMemory<IntPtr>(wrapper + at, out var row) || row == IntPtr.Zero)
+                {
+                    continue;
+                }
+
+                if (!LooksLikeWorldAreaRow(reader, row))
+                {
+                    continue;
+                }
+
+                var dist = Math.Abs(at - configuredOff);
+                if (dist < bestDist)
+                {
+                    best = row;
+                    bestAt = at;
+                    bestDist = dist;
+                }
+            }
+
+            if (best != IntPtr.Zero)
+            {
+                return new RowResolve(best, bestAt, bestAt != configuredOff);
+            }
+
+            return new RowResolve(configured, configuredOff, false);
+        }
+
+        private static void WriteOffsetRecoveryLog(int offset, bool recovered)
+        {
+            try
+            {
+                var path = Path.Combine(AppContext.BaseDirectory, "offset-recovery.log");
+                var configuredOff = WorldAreaDetailsStruct.WorldAreaDetailsRowPtrOff;
+                var line =
+                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} WorldAreaDetailsRowPtr wrapper+0x{offset:X} " +
+                    (recovered ? $"RECOVERED (was 0x{configuredOff:X})" : $"configured 0x{configuredOff:X} ok") +
+                    Environment.NewLine;
+                File.AppendAllText(path, line);
+            }
+            catch
+            {
+            }
+        }
+
+        private static bool LooksLikeWorldAreaRow(SafeMemoryHandle reader, IntPtr row)
+        {
+            return row != IntPtr.Zero &&
+                   reader.TryReadMemory<WorldAreaDatOffsets>(row, out var data) &&
+                   WorldAreaDat.IsWorldAreaId(reader.ReadUnicodeString(data.IdPtr));
         }
 
         private IEnumerator<Wait> OnPerFrame()

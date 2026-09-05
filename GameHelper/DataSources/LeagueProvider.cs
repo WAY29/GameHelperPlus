@@ -58,17 +58,7 @@ namespace GameHelper.Data
             try
             {
                 var json = await Http.GetStringAsync("https://poe2scout.com/api/poe2/Leagues").ConfigureAwait(false);
-                var root = JObject.Parse(json);
-                var arr = root["value"] as JArray ?? root["Value"] as JArray;
-                if (arr != null)
-                {
-                    foreach (var league in arr)
-                    {
-                        var name = league["Value"]?.ToString();
-                        if (!string.IsNullOrWhiteSpace(name))
-                            fetched.Add(name);
-                    }
-                }
+                fetched.AddRange(ParseLeagueNames(json));
             }
             catch
             {
@@ -82,6 +72,53 @@ namespace GameHelper.Data
                 hasLoaded = true;
                 isLoading = false;
             }
+        }
+
+        // poe2scout /api/poe2/Leagues is a JSON array of {Value, IsCurrent, ...}.
+        // Older responses wrapped that array in {value: [...]}.
+        internal static List<string> ParseLeagueNames(string json)
+        {
+            var names = new List<string>();
+            var current = new List<string>();
+            var rest = new List<string>();
+            var token = JToken.Parse(json);
+            if (token.Type == JTokenType.String && token.Value<string>() is { } nested)
+            {
+                token = JToken.Parse(nested);
+            }
+
+            var arr = token as JArray;
+            if (arr == null && token is JObject root)
+            {
+                arr = root["value"] as JArray ?? root["Value"] as JArray;
+            }
+
+            if (arr == null)
+            {
+                return names;
+            }
+
+            foreach (var league in arr)
+            {
+                var name = league["Value"]?.ToString();
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                if (league["IsCurrent"]?.Value<bool>() == true)
+                {
+                    current.Add(name);
+                }
+                else
+                {
+                    rest.Add(name);
+                }
+            }
+
+            names.AddRange(current);
+            names.AddRange(rest);
+            return names;
         }
     }
 }

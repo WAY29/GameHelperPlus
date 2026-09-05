@@ -11,7 +11,7 @@ namespace Hiveblood
     {
         private const int UiElementChildrenOffset = UiElementBaseOffset.ChildrensPtrOff;
         private const int UiElementFlagsOffset = UiElementBaseOffset.FlagsOff;
-        private const int NameWStringOffset = 0x360;
+        private const int NameWStringOffset = UiElementBaseOffset.NameWStringOff;
         private const uint IsVisibleMask = 0x800;
         private const int MaxNodesPerScan = 6000;
         private const int MaxDepth = 22;

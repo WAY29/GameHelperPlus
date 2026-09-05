@@ -60,9 +60,14 @@ namespace CurrencyArbitrage
         private static readonly Regex RatioText = new(@"(\d+(?:\.\d+)?)\s*[:：∶]\s*(\d+(?:\.\d+)?)", RegexOptions.Compiled);
         private static readonly Regex BraceNum = new(@"\{(\d+(?:\.\d+)?)\}", RegexOptions.Compiled);
         private static readonly Regex OverflowRow = new(@"^\s*[<>]\s*\d", RegexOptions.Compiled);
-        private static readonly int[] TextOffsets = { 0x360, 0x490, UiElementBaseOffset.StringIdPtrOff, 0x390, 0x4C0, 0x140 };
-        private const int TextOff = 0x360;
-        private const int ItemOff = 0x4F8;
+        private static readonly int[] TextOffsets =
+        {
+            UiElementBaseOffset.NameWStringOff,
+            UiElementBaseOffset.DisplayTextOff,
+            UiElementBaseOffset.StringIdPtrOff,
+        };
+        private const int TextOff = UiElementBaseOffset.NameWStringOff;
+        private const int ItemOff = UiElementBaseOffset.ItemPtrOff;
 
         private object? handle;
         private MethodInfo? readUi;

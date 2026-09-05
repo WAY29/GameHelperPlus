@@ -21,7 +21,7 @@ namespace ItemCrafter
 
     public sealed class ItemCrafterCore : PCore<ItemCrafterSettings>
     {
-        private const int ItemPtrHint = 0x4F8;
+        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
         private const int StashTabContainerOff = 0x458;
         private const int StashesBeginOff = 0x358;
         private const int StashesEndOff = 0x360;
@@ -2527,16 +2527,8 @@ namespace ItemCrafter
                 && (this.ReadByte(addr + ToggleableOnOffset) & 1) != 0;
         }
 
-        private IntPtr ItemPtr(IntPtr el)
-        {
-            var p = this.ReadPtr(el + ItemPtrHint);
-            if (PluginUiElementReflection.TryValidateItemAddress(p, out _, out _))
-            {
-                return p;
-            }
-
-            return IntPtr.Zero;
-        }
+        private IntPtr ItemPtr(IntPtr el) =>
+            PluginUiElementReflection.TryFindItemPtr(el, out var p) ? p : IntPtr.Zero;
 
         private IntPtr ResolvePath(IntPtr root, int[] path)
         {

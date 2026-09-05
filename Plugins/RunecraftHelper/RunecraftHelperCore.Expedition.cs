@@ -1330,7 +1330,7 @@ namespace RunecraftHelper
             }
 
             // Counter glyphs live at +0x490; fall back to the name-wstring duplicate if that's empty.
-            string txt = this.ReadStdWString(leaf + 0x490);
+            string txt = this.ReadStdWString(leaf + UiElementBaseOffset.DisplayTextOff);
             if (string.IsNullOrEmpty(txt)) txt = this.ReadStdWString(leaf + NameWStringOffset);
             if (string.IsNullOrEmpty(txt)) return false;
 

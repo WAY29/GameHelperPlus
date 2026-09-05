@@ -31,7 +31,7 @@ namespace Atlas2
         // pointer at +0x3A0 leads to a text element whose std::wstring at +0x490 already contains
         // the game's localized Rite-mod lines.
         private const int RitualModsChildOffset = 0x3A0;
-        private const int TextElementTextOffset = 0x490;
+        private const int TextElementTextOffset = UiElementBaseOffset.DisplayTextOff;
 
         // Ritual state lives on the atlas node-list container: line mode is page mode 6, line id
         // is TinyMT seed word 0, and the two vectors contain clicked-but-pending and committed

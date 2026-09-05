@@ -273,7 +273,7 @@ namespace StashValue
                 }
 
                 // Check if it's an item slot UI element
-                var ptrObj = this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { el + 0x4F8 });
+                var ptrObj = this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { el + UiElementBaseOffset.ItemPtrOff });
                 var ptr = ptrObj is IntPtr intPtr ? intPtr : IntPtr.Zero;
                 if (ptr == IntPtr.Zero) continue;
 

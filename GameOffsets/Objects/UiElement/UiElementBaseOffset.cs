@@ -20,6 +20,11 @@ namespace GameOffsets.Objects.UiElement
         public const int ScaleIndexOff = 0x172;
         public const int UnscaledSizeOff = 0x270;
         public const int BackgroundColorOff = 0x28C;
+        // Widget fields not in the base struct. Text: Yokken 0.5.5 (-0x30).
+        // ItemPtr: live recover 2026-09-05, 0x4F8-0x18. 0x4A8 is a different field.
+        public const int NameWStringOff = 0x360; // was 0x390
+        public const int DisplayTextOff = 0x490; // was 0x4C0
+        public const int ItemPtrOff = 0x4E0;
 
         [FieldOffset(VtableOff)] public IntPtr Vtable;
         [FieldOffset(SelfOff)] public IntPtr Self;

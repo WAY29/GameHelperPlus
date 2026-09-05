@@ -58,7 +58,7 @@ namespace SekhemaHelper
         private static int liveWater = -1;
         private static readonly int[] WaterIndexPath = { 1, 0, 0, 1 };
         private static readonly uint[] WaterFpChain = { 0x00502EF1, 0x00502EF1, 0x00502EF3, 0x00502EE1 };
-        private const int WaterTextWStringOffset = 0x490;
+        private const int WaterTextWStringOffset = UiElementBaseOffset.DisplayTextOff;
 
         // Live key counts (Bronze/Silver/Gold), read from the same map-panel water+keys container as the
         // water counter: SekhemasTrialMapPanel -> [1][0] is the container, where child[0]=water and

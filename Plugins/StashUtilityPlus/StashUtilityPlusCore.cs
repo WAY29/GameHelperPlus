@@ -24,7 +24,7 @@ namespace StashUtilityPlus
 
     public sealed class StashUtilityPlusCore : PCore<StashUtilityPlusSettings>
     {
-        private const int ItemPtrHint = 0x4F8;
+        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
         private const float BorderMargin = 4f;
         private static readonly int[][] StashTabsPaths =
         {
@@ -1733,11 +1733,8 @@ namespace StashUtilityPlus
             return IntPtr.Zero;
         }
 
-        private IntPtr ItemPtr(IntPtr el)
-        {
-            var p = this.ReadPtr(el + ItemPtrHint);
-            return PluginUiElementReflection.TryValidateItemAddress(p, out _, out _) ? p : IntPtr.Zero;
-        }
+        private IntPtr ItemPtr(IntPtr el) =>
+            PluginUiElementReflection.TryFindItemPtr(el, out var p) ? p : IntPtr.Zero;
 
         private IntPtr ResolvePath(IntPtr root, int[] path)
         {

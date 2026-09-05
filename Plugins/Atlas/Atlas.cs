@@ -76,7 +76,7 @@ namespace Atlas
         // See obsidian poe2/Ritual.md; Ghidra AtlasPanel_ritualLineToggleNode / FUN_140b18010.
         private const uint RitualLineFlagMask = 0x100000u;  // node widget +0x168 (was 0x180) bit 20 = "on the ritual line"
         private const int RitualModsChildOffset = 0x3A0;    // ptr → text child carrying the Rite-mod lines
-        private const int TextElementTextOffset = 0x490;    // std::wstring on a game text element (uitree guide)
+        private const int TextElementTextOffset = UiElementBaseOffset.DisplayTextOff;
         // Ritual-line state on the atlas panel. 0.5.5: all -0x18.
         private const int PanelLineModeOffset = 0x61F;      // u8 bool: ritual line mode (page mode 6) active
         private const int PanelLineIdOffset = 0x624;        // u32 line id/seed word (TinyMT input word 0)

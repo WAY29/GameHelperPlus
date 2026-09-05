@@ -21,7 +21,7 @@ namespace AutoStash
 
     public sealed class AutoStashCore : PCore<AutoStashSettings>
     {
-        private const int ItemPtrHint = 0x4F8;
+        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
         private const int InventoryCols = 12;
         private const int InventoryRows = 5;
         private const int ScanMs = 120;
@@ -2185,11 +2185,8 @@ namespace AutoStash
         private IntPtr[] ReadVec(StdVector v) =>
             this.readVec!.Invoke(this.handle, new object[] { v }) as IntPtr[] ?? Array.Empty<IntPtr>();
 
-        private IntPtr ItemPtr(IntPtr el)
-        {
-            var p = this.ReadPtr(el + ItemPtrHint);
-            return PluginUiElementReflection.TryValidateItemAddress(p, out _, out _) ? p : IntPtr.Zero;
-        }
+        private IntPtr ItemPtr(IntPtr el) =>
+            PluginUiElementReflection.TryFindItemPtr(el, out var p) ? p : IntPtr.Zero;
 
         private IntPtr FindItemPtr(IntPtr el, int depth)
         {

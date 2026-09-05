@@ -83,17 +83,66 @@ namespace GameHelper.RemoteObjects.FilesStructures
             this.HasWaypoint = false;
         }
 
+        /// <summary>
+        ///     True when <paramref name="id" /> looks like a WorldAreas row id
+        ///     (HideoutCanal, MapHiddenGrotto, G1_1), not a dat path or other garbage.
+        /// </summary>
+        internal static bool IsWorldAreaId(string id)
+        {
+            if (string.IsNullOrEmpty(id) || id.Length < 3 || id.Length > 80)
+            {
+                return false;
+            }
+
+            if (id.IndexOfAny(['/', '\\', '.', ' ']) >= 0)
+            {
+                return false;
+            }
+
+            if (id[0] is < 'A' or > 'Z')
+            {
+                return false;
+            }
+
+            foreach (var ch in id)
+            {
+                if (ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_')
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            return true;
+        }
+
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
             var reader = Core.Process.Handle;
             var data = reader.ReadMemory<WorldAreaDatOffsets>(this.Address);
-            this.Id = reader.ReadUnicodeString(data.IdPtr);
-            this.Name = reader.ReadUnicodeString(data.NamePtr);
+            var id = reader.ReadUnicodeString(data.IdPtr);
+            var name = reader.ReadUnicodeString(data.NamePtr);
+            if (!IsWorldAreaId(id))
+            {
+                if (hasAddressChanged)
+                {
+                    Console.WriteLine(
+                        $"[WorldAreaDat] rejected row 0x{this.Address.ToInt64():X} id='{id}' name='{name}'");
+                }
+
+                this.CleanUpData();
+                return;
+            }
+
+            this.Id = id;
+            this.Name = name;
             this.IsTown = data.IsTown || this.Id == "HeistHub" || this.Id == "KalguuranSettlersLeague";
             this.HasWaypoint = data.HasWaypoint || this.Id == "HeistHub";
-            this.IsHideout = this.Id.ToLower().Contains("hideout") && !this.Id.ToLower().Contains("map");
-            this.IsBattleRoyale = this.Id.ToLower().Contains("exileroyale");
+            this.IsHideout = this.Id.Contains("Hideout", StringComparison.OrdinalIgnoreCase) &&
+                             !this.Id.Contains("Map", StringComparison.OrdinalIgnoreCase);
+            this.IsBattleRoyale = this.Id.Contains("exileroyale", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

@@ -29,7 +29,7 @@ namespace RitualHelper
         private readonly CurrencyIconLoader currencyIcons = new();
 
         // Displayed-text std::wstring offset on a UiElement (used by the BFS fallback signature scan).
-        private const int UiElementTextOffset = 0x390;
+        private const int UiElementTextOffset = UiElementBaseOffset.NameWStringOff;
 
         // Signature strings that only render while the ritual tribute shop is open.
         private static readonly string[] RitualSignatureTexts = { "Rituals Remaining", "tribute to the king" };
@@ -293,7 +293,7 @@ namespace RitualHelper
                     ? null
                     : PluginUiElementReflection.CreateUiElement(itemUiElements[i], parentsObj);
 
-                var ptrObj = this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { itemUiElements[i] + 0x4F8 });
+                var ptrObj = this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { itemUiElements[i] + UiElementBaseOffset.ItemPtrOff });
                 var ptr = ptrObj is IntPtr intPtr ? intPtr : IntPtr.Zero;
                 var itemName = $"Item {i}";
                 var internalNameOnly = string.Empty;
@@ -548,7 +548,7 @@ namespace RitualHelper
 
                 foreach (var t in tiles)
                 {
-                    if (this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { t + 0x4F8 }) is IntPtr p && p != IntPtr.Zero)
+                    if (this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { t + UiElementBaseOffset.ItemPtrOff }) is IntPtr p && p != IntPtr.Zero)
                     {
                         return true;
                     }
@@ -651,7 +651,7 @@ namespace RitualHelper
                 var items = 0;
                 foreach (var t in tiles)
                 {
-                    if (this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { t + 0x4F8 }) is IntPtr p && p != IntPtr.Zero)
+                    if (this.readIntPtrMethod!.Invoke(this.handleObj, new object[] { t + UiElementBaseOffset.ItemPtrOff }) is IntPtr p && p != IntPtr.Zero)
                     {
                         items++;
                     }

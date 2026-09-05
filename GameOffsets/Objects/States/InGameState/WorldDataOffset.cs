@@ -18,7 +18,9 @@ namespace GameOffsets.Objects.States.InGameState
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct WorldAreaDetailsStruct
     {
-        [FieldOffset(0xA0)] public IntPtr WorldAreaDetailsRowPtr; // WorldArea.dat Offsets
+        // 0.5.5: 0xA0 -> 0x98 (live recovery 2026-09-05 hideout).
+        public const int WorldAreaDetailsRowPtrOff = 0x98;
+        [FieldOffset(WorldAreaDetailsRowPtrOff)] public IntPtr WorldAreaDetailsRowPtr; // WorldArea.dat row
     }
 
     [StructLayout(LayoutKind.Explicit, Pack = 1)]

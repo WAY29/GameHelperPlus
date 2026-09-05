@@ -66,7 +66,7 @@ namespace RunecraftHelper
         // content rows' positions (see TryGetUnscaledPosition).
         private Vector2 viewportScrollOffset;
 
-        private const int NameWStringOffset = 0x360;
+        private const int NameWStringOffset = UiElementBaseOffset.NameWStringOff;
         private const int UiElementChildrenOffset = UiElementBaseOffset.ChildrensPtrOff;
         private const int UiElementFlagsOffset = UiElementBaseOffset.FlagsOff;
         private const int IsVisibleBit = 0x0B;

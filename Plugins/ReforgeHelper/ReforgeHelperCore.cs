@@ -22,7 +22,7 @@ namespace ReforgeHelper
 
     public sealed class ReforgeHelperCore : PCore<ReforgeHelperSettings>
     {
-        private const int ItemPtrHint = 0x4F8;
+        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
         private const int IdentifiedOffset = 0x90;
         private static readonly int[] InventoryPath = { 5, 36 };
         private static readonly int[] ButtonInner = { 3, 1, 0, 0, 1 };
@@ -1865,11 +1865,8 @@ namespace ReforgeHelper
             return IntPtr.Zero;
         }
 
-        private IntPtr ItemPtr(IntPtr el)
-        {
-            var p = this.ReadPtr(el + ItemPtrHint);
-            return PluginUiElementReflection.TryValidateItemAddress(p, out _, out _) ? p : IntPtr.Zero;
-        }
+        private IntPtr ItemPtr(IntPtr el) =>
+            PluginUiElementReflection.TryFindItemPtr(el, out var p) ? p : IntPtr.Zero;
 
         private bool EnsureMem()
         {

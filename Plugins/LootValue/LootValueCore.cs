@@ -31,7 +31,7 @@ namespace LootValue
     public sealed class LootValueCore : PCore<LootValueSettings>
     {
         private const string ItemPathPrefix = "Metadata/Items";
-        private const int UiElementItemAddressOffset = 0x4F8;
+        private const int UiElementItemAddressOffset = UiElementBaseOffset.ItemPtrOff;
         private static readonly int[] CurrencyExchangeRootPath = { 114, 20, 6 };
 
         private readonly List<LootLabel> cachedLabels = new();
@@ -43,7 +43,7 @@ namespace LootValue
         private DateTime nextDiagUtc = DateTime.MinValue;
 
         // Loot-tag mode (anchors chips to the game's loot labels via a throttled UI-tree scan).
-        private const int UiElementTextOffset = 0x390;
+        private const int UiElementTextOffset = UiElementBaseOffset.NameWStringOff;
         private readonly List<TagChip> cachedTagChips = new();
         private readonly Dictionary<IntPtr, Tracked> trackTag = new();
         private DateTime nextTagScanUtc = DateTime.MinValue;
@@ -728,10 +728,7 @@ namespace LootValue
                     foreach (var k in kids) queue.Enqueue(k);
                 }
 
-                var pointerValue = this.readIntPtrMethod.Invoke(this.handleObj, new object[] { el + UiElementItemAddressOffset });
-                var itemAddress = pointerValue is IntPtr pointer ? pointer : IntPtr.Zero;
-                if (itemAddress == IntPtr.Zero) continue;
-                if (!PluginUiElementReflection.TryValidateItemAddress(itemAddress, out _, out _)) continue;
+                if (!PluginUiElementReflection.TryFindItemPtr(el, out var itemAddress)) continue;
                 var item = ReadFreshItem(itemAddress);
                 if (item == null) continue;
                 this.TryGetItemUnitPrice(item, out _, out _, out _);
@@ -884,9 +881,7 @@ namespace LootValue
                 }
 
                 // Slot discovery/rendering adapted from StashValueByZx0 by zx0CF1.
-                var pointerValue = this.readIntPtrMethod.Invoke(this.handleObj, new object[] { element + UiElementItemAddressOffset });
-                var itemAddress = pointerValue is IntPtr pointer ? pointer : IntPtr.Zero;
-                if (itemAddress == IntPtr.Zero) continue;
+                if (!PluginUiElementReflection.TryFindItemPtr(element, out var itemAddress)) continue;
                 report.NonZeroPointers++;
 
                 if (!candidatesByItem.TryGetValue(itemAddress, out var itemCandidates))
@@ -1096,7 +1091,7 @@ namespace LootValue
             ImGui.TextUnformatted($"{label}: 0x{report.PanelAddress.ToInt64():X}");
             ImGui.TextUnformatted(this.PluginText.F(
                 "diagnostics.slots.summary",
-                "UI elements={0}  non-zero +0x4F8={1}  unique pointers={2}  valid items={3}  priced={4}  visible={5}  scroll views={6}  scroll Y={7:0.0}",
+                "UI elements={0}  non-zero item-ptr={1}  unique pointers={2}  valid items={3}  priced={4}  visible={5}  scroll views={6}  scroll Y={7:0.0}",
                 report.VisitedElements,
                 report.NonZeroPointers,
                 report.UniquePointers,
