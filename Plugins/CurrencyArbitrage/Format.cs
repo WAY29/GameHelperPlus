@@ -5,15 +5,21 @@ namespace CurrencyArbitrage
     internal static class Format
     {
         public static string RatioRoute(RatioRoute route) =>
-            $"{route.Buy}->{route.Sell} {route.BuyPrice.FloatTrim(4)}{route.Buy}买{route.BuyQuantity.FloatTrim(4)} {route.SellQuantity.FloatTrim(4)}卖{route.SellPrice.FloatTrim(4)}{route.Sell} {route.Roi:0.0}% {DPerMillion(route.DPerMillion, route.DPerMillionKnown, route.DPerMillionEstimated)}".TrimEnd();
+            $"{route.Buy}->{route.Sell} {route.BuyPrice.FloatTrim(4)}{route.Buy}买{route.BuyQuantity.FloatTrim(4)} {route.SellQuantity.FloatTrim(4)}卖{route.SellPrice.FloatTrim(4)}{Unit(route.Output, route.Sell)} {Roi(route.Roi, route.Estimated)} {DPerMillion(route.DPerMillion, route.DPerMillionKnown, route.DPerMillionEstimated)}".TrimEnd();
 
         public static string Opportunity(Opportunity route) =>
-            $"{route.Buy}->{route.Sell}  {Amount(route.Investment)}{route.Buy}->{route.Units}件->{Amount(route.SaleProceeds)}{route.Sell}->{Amount(route.Return)}{route.Buy}  {route.Roi:+0.0}% {DPerMillion(route.DPerMillion, route.DPerMillionKnown, route.DPerMillionEstimated)}".TrimEnd();
+            $"{route.Buy}->{route.Sell}  {Amount(route.Investment)}{route.Buy}->{route.Units}件->{Amount(route.SaleProceeds)}{Unit(route.Output, route.Sell)}->{Amount(route.Return)}{route.Buy}  {Roi(route.Roi, route.Estimated, plus: true)} {DPerMillion(route.DPerMillion, route.DPerMillionKnown, route.DPerMillionEstimated)}".TrimEnd();
 
         public static string Favorite(Favorite favorite) =>
             favorite.RatioView
                 ? RatioRoute(favorite.Route)
-                : $"{favorite.Route.Buy}->{favorite.Route.Sell}  {Amount(favorite.Investment)}{favorite.Route.Buy}->{favorite.Units}件->{Amount(favorite.SaleProceeds)}{favorite.Route.Sell}->{Amount(favorite.Return)}{favorite.Route.Buy}  {favorite.Route.Roi:+0.0}% {DPerMillion(favorite.Route.DPerMillion, favorite.Route.DPerMillionKnown, favorite.Route.DPerMillionEstimated)}".TrimEnd();
+                : $"{favorite.Route.Buy}->{favorite.Route.Sell}  {Amount(favorite.Investment)}{favorite.Route.Buy}->{favorite.Units}件->{Amount(favorite.SaleProceeds)}{Unit(favorite.Route.Output, favorite.Route.Sell)}->{Amount(favorite.Return)}{favorite.Route.Buy}  {Roi(favorite.Route.Roi, favorite.Route.Estimated, plus: true)} {DPerMillion(favorite.Route.DPerMillion, favorite.Route.DPerMillionKnown, favorite.Route.DPerMillionEstimated)}".TrimEnd();
+
+        public static string Unit(string output, string sell) =>
+            string.IsNullOrEmpty(output) ? sell : output;
+
+        public static string Roi(double roi, bool estimated, bool plus = false) =>
+            (estimated ? "~" : string.Empty) + (plus ? $"{roi:+0.0}%" : $"{roi:0.0}%");
 
         public static string Reference(ReferenceRate rate)
         {
@@ -92,6 +98,43 @@ namespace CurrencyArbitrage
                 DPerMillion(new Frac(625, 31), true, true) != "~20.2d/m")
             {
                 throw new InvalidOperationException("d/m format");
+            }
+
+            var salvage = new Opportunity
+            {
+                Buy = ArbitrageEngine.Exalted,
+                Sell = ArbitrageEngine.SalvageNormal,
+                Output = ArbitrageEngine.Chaos,
+                Units = 1,
+                Investment = 70,
+                SaleProceeds = 3,
+                Return = 105,
+                Roi = 50,
+            };
+            const string salvageWant = "E->普通  70E->1件->3C->105E  +50.0% ?d/m";
+            var salvageGot = Opportunity(salvage);
+            if (salvageGot != salvageWant)
+            {
+                throw new InvalidOperationException($"salvage format {salvageGot} != {salvageWant}");
+            }
+
+            var estimated = new RatioRoute
+            {
+                Buy = ArbitrageEngine.Exalted,
+                Sell = ArbitrageEngine.SalvageNormal,
+                Output = ArbitrageEngine.SalvageNormal,
+                BuyQuantity = Frac.One,
+                BuyPrice = Frac.Of(20),
+                SellQuantity = Frac.One,
+                SellPrice = Frac.Of(3),
+                Roi = 50,
+                Estimated = true,
+            };
+            const string estimatedWant = "E->普通 20E买1 1卖3普通 ~50.0% ?d/m";
+            var estimatedGot = RatioRoute(estimated);
+            if (estimatedGot != estimatedWant)
+            {
+                throw new InvalidOperationException($"estimated format {estimatedGot} != {estimatedWant}");
             }
         }
     }

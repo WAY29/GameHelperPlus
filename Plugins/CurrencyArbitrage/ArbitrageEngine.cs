@@ -14,12 +14,14 @@ namespace CurrencyArbitrage
         public string Target = string.Empty;
         public string Buy = string.Empty;
         public string Sell = string.Empty;
+        public string Output = string.Empty;
         public long Units;
         public long Investment;
         public long SaleProceeds;
         public long Return;
         public long Profit;
         public double Roi;
+        public bool Estimated;
         public Frac? DPerMillion;
         public bool DPerMillionKnown;
         public bool DPerMillionEstimated;
@@ -31,11 +33,13 @@ namespace CurrencyArbitrage
         public string Target = string.Empty;
         public string Buy = string.Empty;
         public string Sell = string.Empty;
+        public string Output = string.Empty;
         public Frac BuyQuantity = Frac.One;
         public Frac BuyPrice = Frac.One;
         public Frac SellQuantity = Frac.One;
         public Frac SellPrice = Frac.One;
         public double Roi;
+        public bool Estimated;
         public Frac? DPerMillion;
         public bool DPerMillionKnown;
         public bool DPerMillionEstimated;
@@ -66,6 +70,8 @@ namespace CurrencyArbitrage
         public const string Exalted = "E";
         public const string Chaos = "C";
         public const string Divine = "D";
+        public const string SalvageGreater = "高阶";
+        public const string SalvageNormal = "普通";
         public const string ModeNormal = "normal";
         public const string ModeSlow = "slow";
         public const int FavoritesPerTarget = 3;
@@ -75,6 +81,7 @@ namespace CurrencyArbitrage
         private readonly Dictionary<(string From, string To), Frac> fallback = new();
         private readonly Dictionary<string, Dictionary<string, Book>> books = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Favorite>> favorites = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Frac> estimates = new(StringComparer.Ordinal);
 
         private sealed class Book
         {
@@ -285,6 +292,8 @@ namespace CurrencyArbitrage
                         list.Add(opportunity);
                     }
                 }
+
+                this.AddSalvageOpportunities(list, target, quotes, now, mode);
             }
 
             list.Sort(CompareOpportunity);
@@ -350,6 +359,8 @@ namespace CurrencyArbitrage
                 }
             }
 
+            this.AddSalvageRatios(list, target, quotes, now, mode);
+
             list.Sort((a, b) =>
             {
                 var c = b.Roi.CompareTo(a.Roi);
@@ -405,7 +416,9 @@ namespace CurrencyArbitrage
                 Target = route.Target,
                 Buy = route.Buy,
                 Sell = route.Sell,
+                Output = route.Output,
                 Roi = route.Roi,
+                Estimated = route.Estimated,
                 DPerMillion = route.DPerMillion,
                 DPerMillionKnown = route.DPerMillionKnown,
                 DPerMillionEstimated = route.DPerMillionEstimated,
@@ -1033,6 +1046,8 @@ namespace CurrencyArbitrage
                 left.Route.Target != right.Route.Target ||
                 left.Route.Buy != right.Route.Buy ||
                 left.Route.Sell != right.Route.Sell ||
+                left.Route.Output != right.Route.Output ||
+                left.Route.Estimated != right.Route.Estimated ||
                 Math.Abs(left.Route.Roi - right.Route.Roi) > 1e-9 ||
                 left.Route.DPerMillionKnown != right.Route.DPerMillionKnown ||
                 left.Route.DPerMillionEstimated != right.Route.DPerMillionEstimated ||
@@ -1068,11 +1083,13 @@ namespace CurrencyArbitrage
             Target = route.Target,
             Buy = route.Buy,
             Sell = route.Sell,
+            Output = route.Output,
             BuyQuantity = route.BuyQuantity.IsPositive ? route.BuyQuantity : Frac.One,
             BuyPrice = route.BuyPrice,
             SellQuantity = route.SellQuantity,
             SellPrice = route.SellPrice.IsPositive ? route.SellPrice : Frac.One,
             Roi = route.Roi,
+            Estimated = route.Estimated,
             DPerMillion = route.DPerMillion,
             DPerMillionKnown = route.DPerMillionKnown,
             DPerMillionEstimated = route.DPerMillionEstimated,
@@ -1086,7 +1103,9 @@ namespace CurrencyArbitrage
                 Target = favorite.Route.Target,
                 Buy = favorite.Route.Buy,
                 Sell = favorite.Route.Sell,
+                Output = favorite.Route.Output,
                 Roi = favorite.Route.Roi,
+                Estimated = favorite.Route.Estimated,
                 DPerMillion = favorite.Route.DPerMillion,
                 DPerMillionKnown = favorite.Route.DPerMillionKnown,
                 DPerMillionEstimated = favorite.Route.DPerMillionEstimated,
@@ -1141,7 +1160,9 @@ namespace CurrencyArbitrage
                 Target = favorite.Route.Target,
                 Buy = favorite.Route.Buy,
                 Sell = favorite.Route.Sell,
+                Output = favorite.Route.Output,
                 Roi = favorite.Route.Roi,
+                Estimated = favorite.Route.Estimated,
                 DPerMillionKnown = favorite.Route.DPerMillionKnown,
                 DPerMillionEstimated = favorite.Route.DPerMillionEstimated,
                 Investment = favorite.Investment,
@@ -1180,7 +1201,9 @@ namespace CurrencyArbitrage
                     Target = row.Target,
                     Buy = row.Buy,
                     Sell = row.Sell,
+                    Output = row.Output ?? string.Empty,
                     Roi = row.Roi,
+                    Estimated = row.Estimated,
                     DPerMillionKnown = row.DPerMillionKnown,
                     DPerMillionEstimated = row.DPerMillionEstimated,
                 },
@@ -1274,6 +1297,8 @@ namespace CurrencyArbitrage
             public string Target { get; set; } = string.Empty;
             public string Buy { get; set; } = string.Empty;
             public string Sell { get; set; } = string.Empty;
+            public string Output { get; set; } = string.Empty;
+            public bool Estimated { get; set; }
             public string BuyQN { get; set; } = string.Empty;
             public string BuyQD { get; set; } = string.Empty;
             public string BuyPN { get; set; } = string.Empty;
