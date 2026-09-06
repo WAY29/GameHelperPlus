@@ -40,7 +40,7 @@ namespace RunecraftHelper
         //
         // The recipes-container has ~320 child rows; only a handful are visible at a time (rest
         // are scrolled off / templated). Each visible row's kid[0] holds an inline std::wstring
-        // "<count>x <name>" at +0x390.
+        // "<count>x <name>" at NameWStringOff.
         private static readonly uint[] PanelFlagFingerprints =
         {
             0x00462EF1, // window-container (its IsVisible bit toggles with the panel)
@@ -99,8 +99,8 @@ namespace RunecraftHelper
         private const int BaseItemTypeArtOffset = 0x78;    // → sub-object; +0x08 → ".dds" art path
         private const int ArtSubPathOffset = 0x08;         //   art path = poe.ninja image-id
 
-        // Combinations-panel row UiElement → its Expedition2Recipes_Row (live-verified back-ptr).
-        private const int RecipeRowBackPtrOffset = 0x540;
+        // Combinations-panel row → Expedition2Recipes_Row. 0.5.5 live: 0x528 (was 0x540, same -0x18 as ItemPtr).
+        private const int RecipeRowBackPtrOffset = UiElementBaseOffset.ItemPtrOff + 0x48;
         // Expedition2Recipes_Row → reward BaseItemType* (null = "random currency" / no fixed item).
         private const int RecipeRewardItemOffset = 0x2c;
         // Expedition2Recipes_Row → level band (i32 MinLevelReq / i32 MaxLevelReq).
@@ -156,7 +156,6 @@ namespace RunecraftHelper
                 this.Settings = JsonConvert.DeserializeObject<RunecraftHelperSettings>(content)
                                 ?? new RunecraftHelperSettings();
             }
-
         }
 
         public override void OnDisable() => this.ResetHandle();
@@ -456,7 +455,7 @@ namespace RunecraftHelper
         }
 
         // Terminal validation for the fp-walk: the real recipes container holds row elements
-        // whose kid[0] carries the "<count>x <name>" label as an inline std::wstring at +0x390.
+        // whose kid[0] carries the "<count>x <name>" label as an inline std::wstring at NameWStringOff.
         // Requiring at least one child to yield a non-empty label distinguishes it from
         // unrelated siblings that share the same 0x00502EF1 fingerprint but contain no rows.
         private bool IsRecipesContainer(IntPtr addr)
@@ -512,7 +511,7 @@ namespace RunecraftHelper
                 // Count ("Nx ") is digits — locale-independent — so keep parsing it from the label.
                 ParseNameAndCount(raw, out var count, out var name);
 
-                // Reward identity from the recipe row, not the localized text. row UiElement +0x540 →
+                // Reward identity from the recipe row, not the localized text. row UiElement RecipeRowBackPtrOffset →
                 // Expedition2Recipes_Row; +0x2c → reward BaseItemType (Id/meta +0x00, Name +0x20, art +0x78→+0x08).
                 string metaId = string.Empty, ddsArt = string.Empty, recipeId = string.Empty;
                 var recipe = this.ReadPtr(row + RecipeRowBackPtrOffset);
@@ -532,6 +531,13 @@ namespace RunecraftHelper
                         if (!string.IsNullOrEmpty(bitName)) name = bitName; // localized reward name (locked-match fallback)
                     }
                     // bit == 0 → "random currency": no fixed BaseItemType. Keep the label name; it has no price.
+                }
+                // Count prefix ("3x …" / "… (3)") is already stripped by ParseNameAndCount.
+                if (string.IsNullOrEmpty(metaId) &&
+                    this.nameToArtId.TryGetValue(name, out var mapped))
+                {
+                    metaId = mapped.MetaId;
+                    if (string.IsNullOrEmpty(ddsArt)) ddsArt = mapped.DdsArt;
                 }
                 // RowAddress is the visible row UiElement — re-resolved every frame here, so the
                 // overlay always draws against fresh (post-scroll) screen coordinates. Name is kept
@@ -989,8 +995,7 @@ namespace RunecraftHelper
                 parentPos += new Vector2(parent.PositionModifier.X, parent.PositionModifier.Y);
 
             // Scroll: the recipes list is a fixed-size mask (the resolved viewport) whose content child
-            // is translated by a scroll offset at +0x120 — NOT by RelativePosition/PositionModifier
-            // (verified live, docs/re-findings.md §3). Add it ONLY for the viewport's direct content
+            // is translated by PositionModifier on 0.5.5. Add it ONLY for the viewport's direct content
             // child; without it every row sits at its unscrolled position and prices freeze on scroll.
             if (el.ParentPtr == this.resolvedViewport)
                 parentPos += this.viewportScrollOffset;
@@ -1034,9 +1039,7 @@ namespace RunecraftHelper
             return true;
         }
 
-        // Read a UiElement's scroll content offset (+0x120, two floats). Read directly off the element
-        // rather than through the marshalled UiElementBaseOffset so the plugin doesn't depend on that
-        // GameHelper struct carrying the field — keeps it working across GH versions.
+        // Read a UiElement's scroll content offset (PositionModifierOff, two floats).
         private Vector2 ReadScrollOffset(IntPtr addr)
         {
             if (addr == IntPtr.Zero) return Vector2.Zero;
