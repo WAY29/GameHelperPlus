@@ -18,6 +18,9 @@ namespace LootValue
         /// <summary>Draw value labels over items in the open stash panel.</summary>
         public bool ShowStashOverlay = true;
 
+        /// <summary>Draw the current stash page total (exalted, plus divine when &gt;= 1d) below the stash frame.</summary>
+        public bool ShowStashPageValue = false;
+
         /// <summary>Draw value labels over items in the open inventory panel.</summary>
         public bool ShowInventoryOverlay = false;
 

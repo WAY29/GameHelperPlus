@@ -32,7 +32,15 @@ namespace LootValue
     {
         private const string ItemPathPrefix = "Metadata/Items";
         private const int UiElementItemAddressOffset = UiElementBaseOffset.ItemPtrOff;
+        private const float StashPageInsetX = 8f;
+        private const float StashPageBelowFrame = 10f;
+        private const float StashPageButtonReserve = 56f;
         private static readonly int[] CurrencyExchangeRootPath = { 114, 20, 6 };
+        private static readonly int[][] StashFramePaths =
+        {
+            new[] { 2, 0, 0, 0 },
+            new[] { 2 },
+        };
 
         private readonly List<LootLabel> cachedLabels = new();
         private readonly Dictionary<uint, Tracked> trackWorld = new();
@@ -66,6 +74,7 @@ namespace LootValue
         private IntPtr cachedLeftPanelAddress;
         private IntPtr cachedRightPanelAddress;
         private DateTime nextSlotScanUtc = DateTime.MinValue;
+        private double cachedStashPageChaos;
         private readonly List<ExchangePriceLabel> cachedExchangeLabels = new();
         private DateTime nextExchangeScanUtc = DateTime.MinValue;
 
@@ -152,6 +161,7 @@ namespace LootValue
             this.cachedLeftPanelAddress = IntPtr.Zero;
             this.cachedRightPanelAddress = IntPtr.Zero;
             this.nextSlotScanUtc = DateTime.MinValue;
+            this.cachedStashPageChaos = 0;
             this.cachedExchangeLabels.Clear();
             this.nextExchangeScanUtc = DateTime.MinValue;
         }
@@ -176,6 +186,7 @@ namespace LootValue
             ImGui.Checkbox(this.PluginText.Label("settings.show_overlay", "Show value over ground items", "LootValueShowOverlay"), ref this.Settings.ShowOverlay);
             ImGui.Checkbox(this.PluginText.Label("settings.anchor_to_loot_tags", "Anchor to loot labels (no overlap when items pile up)", "LootValueAnchorToLootTags"), ref this.Settings.AnchorToLootTags);
             ImGui.Checkbox(this.PluginText.Label("settings.show_stash_overlay", "Show value over stash items", "LootValueShowStashOverlay"), ref this.Settings.ShowStashOverlay);
+            ImGui.Checkbox(this.PluginText.Label("settings.show_stash_page_value", "Show current stash page total", "LootValueShowStashPageValue"), ref this.Settings.ShowStashPageValue);
             ImGui.Checkbox(this.PluginText.Label("settings.show_inventory_overlay", "Show value over inventory items", "LootValueShowInventoryOverlay"), ref this.Settings.ShowInventoryOverlay);
             ImGui.Checkbox(this.PluginText.Label("settings.show_currency_exchange_overlay", "Show owned-stack values in Currency Exchange", "LootValueShowCurrencyExchangeOverlay"), ref this.Settings.ShowCurrencyExchangeOverlay);
             ImGui.Checkbox(this.PluginText.Label("settings.hide_when_game_unfocused", "Hide values when game is not focused", "LootValueHideWhenGameUnfocused"), ref this.Settings.HideWhenGameInBackground);
@@ -259,7 +270,8 @@ namespace LootValue
                 this.DrawLabels();
             }
 
-            if (this.Settings.ShowStashOverlay || this.Settings.ShowInventoryOverlay || this.Settings.ShowSlotDebugInfo)
+            if (this.Settings.ShowStashOverlay || this.Settings.ShowStashPageValue ||
+                this.Settings.ShowInventoryOverlay || this.Settings.ShowSlotDebugInfo)
             {
                 this.DrawItemSlotValues();
             }
@@ -582,6 +594,12 @@ namespace LootValue
             ExpectTag("12x混沌石", 12, "混沌石");
             ExpectTag("12×混沌石", 12, "混沌石");
             ExpectTag("混沌石", 1, "混沌石");
+            if (ShouldShowDivine(0.999) || !ShouldShowDivine(1) ||
+                FormatPageValue(1153.23, "divine") != "1153.2 div" ||
+                FormatPageValue(683393.9, "ex") != "683393.9 ex")
+            {
+                throw new InvalidOperationException("LootValue stash-page divine threshold");
+            }
         }
 
         private static void ExpectTag(string text, int count, string name)
@@ -774,7 +792,7 @@ namespace LootValue
             var gameUi = Core.States.InGameStateObject.GameUi;
             if (gameUi.Address == IntPtr.Zero || !this.EnsureReflection()) return;
 
-            var scanLeft = this.Settings.ShowStashOverlay || this.Settings.ShowSlotDebugInfo;
+            var scanLeft = this.Settings.ShowStashOverlay || this.Settings.ShowStashPageValue || this.Settings.ShowSlotDebugInfo;
             var scanRight = this.Settings.ShowInventoryOverlay || this.Settings.ShowSlotDebugInfo;
             var leftAddress = scanLeft && gameUi.LeftPanel.IsVisible ? gameUi.LeftPanel.Address : IntPtr.Zero;
             var rightAddress = scanRight && gameUi.RightPanel.IsVisible ? gameUi.RightPanel.Address : IntPtr.Zero;
@@ -796,12 +814,14 @@ namespace LootValue
                         leftAddress,
                         gameUi.LeftPanel.Position,
                         gameUi.LeftPanel.Size,
-                        out this.leftSlotReport);
+                        out this.leftSlotReport,
+                        out this.cachedStashPageChaos);
                 }
                 else
                 {
                     this.cachedLeftSlots.Clear();
                     this.leftSlotReport = new SlotScanReport(IntPtr.Zero);
+                    this.cachedStashPageChaos = 0;
                 }
 
                 if (rightAddress != IntPtr.Zero)
@@ -810,7 +830,8 @@ namespace LootValue
                         rightAddress,
                         gameUi.RightPanel.Position,
                         gameUi.RightPanel.Size,
-                        out this.rightSlotReport);
+                        out this.rightSlotReport,
+                        out _);
                 }
                 else
                 {
@@ -826,6 +847,10 @@ namespace LootValue
                               IsAnySlotHovered(this.cachedRightSlots, rightScroll));
             this.DrawItemSlots(this.cachedLeftSlots, this.Settings.ShowStashOverlay, hidePrices, leftScroll);
             this.DrawItemSlots(this.cachedRightSlots, this.Settings.ShowInventoryOverlay, hidePrices, rightScroll);
+            if (this.Settings.ShowStashPageValue && leftAddress != IntPtr.Zero)
+            {
+                this.DrawStashPageValue(leftAddress, gameUi.LeftPanel.Position, gameUi.LeftPanel.Size);
+            }
             if (this.Settings.ShowSlotDebugInfo)
             {
                 this.DrawSlotDiagnosticsWindow();
@@ -836,9 +861,11 @@ namespace LootValue
             IntPtr panelAddress,
             Vector2 panelPosition,
             Vector2 panelSize,
-            out SlotScanReport report)
+            out SlotScanReport report,
+            out double pricedChaos)
         {
             report = new SlotScanReport(panelAddress);
+            pricedChaos = 0;
             var candidatesByItem = new Dictionary<IntPtr, List<SlotElementCandidate>>();
             if (panelAddress == IntPtr.Zero || this.readUiOffsetMethod == null ||
                 this.readStdVectorMethod == null || this.readIntPtrMethod == null) return new List<SlotInfo>();
@@ -937,9 +964,14 @@ namespace LootValue
                 }
 
                 report.ValidItems++;
-                if (!this.TryPriceItem(item, out var valueEx, out var valueText, includeUniqueName: false) ||
-                    valueEx < this.Settings.MinValueEx) continue;
+                if (!this.TryPriceItem(item, false, out var valueEx, out var valueText, out var chaos))
+                {
+                    continue;
+                }
+
+                pricedChaos += chaos;
                 report.PricedCandidates++;
+                if (valueEx < this.Settings.MinValueEx) continue;
 
                 slots.Add(new SlotInfo(itemAddress, position, size, valueText, selectedScroll));
             }
@@ -1149,6 +1181,109 @@ namespace LootValue
             }
         }
 
+        private void DrawStashPageValue(IntPtr leftPanel, Vector2 panelPosition, Vector2 panelSize)
+        {
+            if (this.cachedStashPageChaos <= 0) return;
+
+            if (!this.TryResolveStashFrame(leftPanel, out var framePosition, out var frameSize))
+            {
+                framePosition = panelPosition;
+                frameSize = panelSize;
+            }
+
+            var priced = new MarketPrice { PriceChaos = this.cachedStashPageChaos };
+            var (exValue, _) = MarketPrices.GetDisplayPrice(priced, 1);
+            var (divineValue, _) = MarketPrices.GetDisplayPrice(priced, 0);
+            var lines = ShouldShowDivine(divineValue)
+                ? new[] { FormatPageValue(exValue, "ex"), FormatPageValue(divineValue, "divine") }
+                : new[] { FormatPageValue(exValue, "ex") };
+
+            var foreground = ImGui.GetBackgroundDrawList();
+            var font = ImGui.GetFont();
+            var fontSize = this.Settings.FontSize * 2f;
+            var baseSize = ImGui.GetFontSize();
+            var scale = fontSize / baseSize;
+            var color = ImGui.ColorConvertFloat4ToU32(this.Settings.TextColor);
+            var lineGap = 2f;
+            var width = 0f;
+            foreach (var line in lines)
+            {
+                width = Math.Max(width, ImGui.CalcTextSize(line).X * scale);
+            }
+
+            var height = (lines.Length * fontSize) + ((lines.Length - 1) * lineGap);
+            var drawPosition = new Vector2(
+                framePosition.X + frameSize.X - width - StashPageInsetX - StashPageButtonReserve,
+                framePosition.Y + frameSize.Y + StashPageBelowFrame);
+            foreground.AddRectFilled(
+                drawPosition - new Vector2(4f, 2f),
+                drawPosition + new Vector2(width + 4f, height + 2f),
+                0xB0000000u,
+                3f);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var linePos = drawPosition + new Vector2(0f, i * (fontSize + lineGap));
+                foreground.AddText(font, fontSize, linePos + new Vector2(1f, 1f), 0xCC000000u, lines[i]);
+                foreground.AddText(font, fontSize, linePos, color, lines[i]);
+            }
+        }
+
+        private bool TryResolveStashFrame(IntPtr leftPanel, out Vector2 position, out Vector2 size)
+        {
+            position = Vector2.Zero;
+            size = Vector2.Zero;
+            if (leftPanel == IntPtr.Zero) return false;
+
+            foreach (var path in StashFramePaths)
+            {
+                if (this.IsUsableStashFrame(this.ResolveUiPath(leftPanel, path), out position, out size))
+                {
+                    return true;
+                }
+            }
+
+            if (!this.TryGetChildren(leftPanel, requireVisible: true, out var children)) return false;
+            var bestArea = 0f;
+            var found = false;
+            foreach (var child in children)
+            {
+                if (!this.IsUsableStashFrame(child, out var childPosition, out var childSize)) continue;
+                var area = childSize.X * childSize.Y;
+                if (area <= bestArea) continue;
+                bestArea = area;
+                position = childPosition;
+                size = childSize;
+                found = true;
+            }
+
+            return found;
+        }
+
+        private bool IsUsableStashFrame(IntPtr element, out Vector2 position, out Vector2 size)
+        {
+            position = Vector2.Zero;
+            size = Vector2.Zero;
+            if (element == IntPtr.Zero || this.readUiOffsetMethod == null ||
+                this.readUiOffsetMethod.Invoke(this.handleObj, new object[] { element }) is not UiElementBaseOffset offset ||
+                !UiElementBaseFuncs.IsVisibleChecker(offset.Flags) ||
+                !PluginUiElementReflection.TryGetAbsoluteRect(element, out position, out size) ||
+                size.X < 280f || size.Y < 280f)
+            {
+                return false;
+            }
+
+            var display = ImGui.GetIO().DisplaySize;
+            return display.Y <= 0f || position.Y + size.Y < display.Y - 90f;
+        }
+
+        private static bool ShouldShowDivine(double divineValue) => divineValue >= 1.0;
+
+        private static string FormatPageValue(double value, string currency)
+        {
+            var number = value.ToString("0.0", CultureInfo.InvariantCulture);
+            return currency == "divine" ? number + " div" : number + " ex";
+        }
+
         private static string FormatValue(double value, string currency) => currency switch
         {
             "divine" => value.ToString("0.00", CultureInfo.InvariantCulture) + " div",
@@ -1355,12 +1490,19 @@ namespace LootValue
         /// unidentified ones); everything else by base-type name. Mirrors RitualHelper's resolution.</summary>
         private bool TryPriceItem(Item item, out double valueEx, out string label, bool includeUniqueName = true)
         {
+            return this.TryPriceItem(item, includeUniqueName, out valueEx, out label, out _);
+        }
+
+        private bool TryPriceItem(Item item, bool includeUniqueName, out double valueEx, out string label, out double chaos)
+        {
             valueEx = 0;
             label = string.Empty;
+            chaos = 0;
             if (!this.TryGetItemUnitPrice(item, out var price, out var itemName, out _)) return false;
 
             var stack = item.TryGetComponent<Stack>(out var stackComp) && stackComp.Count > 1 ? stackComp.Count : 1;
             var priceChaos = price.PriceChaos * stack;
+            chaos = priceChaos;
 
             var priced = new MarketPrice { PriceChaos = priceChaos };
             var (displayValue, displayCurrency) = MarketPrices.GetDisplayPrice(priced, this.Settings.DisplayCurrency);
