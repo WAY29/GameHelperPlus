@@ -134,6 +134,25 @@ namespace ItemCrafter
         public static string TargetLabel(TargetInfo target, int language, bool overlayZhHant, bool overlayZh) =>
             PickName(target.English, target.ZhCN, target.ZhTW, language, overlayZhHant, overlayZh);
 
+        public static string CurrencyLabel(
+            string internalName, int language, bool overlayZhHant, bool overlayZh, string? fallback = null)
+        {
+            ItemCatalog.Touch();
+            if (ItemCatalog.TryGet(internalName, out var item) && item != null)
+            {
+                var en = string.IsNullOrEmpty(item.English) ? (fallback ?? internalName) : item.English;
+                return PickName(
+                    en,
+                    string.IsNullOrEmpty(item.ZhCn) ? en : item.ZhCn,
+                    string.IsNullOrEmpty(item.ZhTw) ? en : item.ZhTw,
+                    language,
+                    overlayZhHant,
+                    overlayZh);
+            }
+
+            return TryGet(internalName, out var info) ? info.English : fallback ?? internalName;
+        }
+
         public static List<ModInfo> FilterMods(string query)
         {
             var q = query.Trim();
@@ -643,7 +662,12 @@ namespace ItemCrafter
                 !TryGet("CurrencyVerisiumAlloy13", out _) ||
                 !TryGet("CurrencyJewelleryQualityLife", out _) ||
                 !TryGet("CurrencyJewelQualityLife", out _) ||
-                TryGet("CurrencyIncursionJewelleryQuality", out _))
+                TryGet("CurrencyIncursionJewelleryQuality", out _) ||
+                PickName("en", "cn", "tw", 2, false, true) != "cn" ||
+                PickName("en", "cn", "tw", 3, false, true) != "tw" ||
+                PickName("en", "cn", "tw", 1, false, true) != "en" ||
+                PickName("en", "cn", "tw", 0, true, false) != "tw" ||
+                PickName("en", "cn", "tw", 0, false, true) != "cn")
             {
                 throw new InvalidOperationException("catalog");
             }

@@ -298,7 +298,6 @@ namespace ItemCrafter
                 this.Settings.AffixLanguage = affixLang;
                 this.labelCache = null;
                 this.targetLabelCache = null;
-                this.nameLangCache = null;
             }
 
             ImGui.Checkbox(this.PluginText.Label("settings.debug", "Show debug inspector", "ICDebug"), ref this.Settings.ShowDebugWindow);
@@ -3006,9 +3005,6 @@ namespace ItemCrafter
 
         private string[]? labelCache;
         private string[]? targetLabelCache;
-        private Dictionary<string, string>? nameLangCache;
-        private int nameLangCacheFor = int.MinValue;
-        private string nameLangFileCached = string.Empty;
 
         private string GroupLabel(int group) => group switch
         {
@@ -3021,44 +3017,13 @@ namespace ItemCrafter
 
         private string ItemLabel(string internalName, string? fallback = null)
         {
-            if (Catalog.TryGet(internalName, out var info))
-            {
-                fallback ??= info.English;
-            }
-
-            return this.GameText($"item.{internalName}", fallback ?? internalName);
-        }
-
-        private string NameLangFile()
-        {
-            return Math.Clamp(this.Settings.AffixLanguage, 0, 3) switch
-            {
-                1 => "en-US",
-                2 => "zh-CN",
-                3 => "zh-Hant",
-                _ => OverlayLocalization.LanguageCodes(OverlayLocalization.CurrentLanguage)[0],
-            };
-        }
-
-        private string GameText(string key, string fallback)
-        {
-            var file = this.NameLangFile();
-            if (this.nameLangCache == null ||
-                this.nameLangCacheFor != this.Settings.AffixLanguage ||
-                file != this.nameLangFileCached)
-            {
-                this.nameLangCacheFor = this.Settings.AffixLanguage;
-                this.nameLangFileCached = file;
-                var path = Path.Join(this.DllDirectory, "Localization", file + ".json");
-                this.nameLangCache = File.Exists(path)
-                    ? JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText(path))
-                    : null;
-                this.nameLangCache ??= new Dictionary<string, string>(StringComparer.Ordinal);
-            }
-
-            return this.nameLangCache.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value)
-                ? value
-                : fallback;
+            var overlay = OverlayLocalization.CurrentLanguage;
+            return Catalog.CurrencyLabel(
+                internalName,
+                this.Settings.AffixLanguage,
+                overlay == OverlayLanguage.ChineseTraditional,
+                overlay == OverlayLanguage.ChineseSimplified,
+                fallback);
         }
 
         private string[] CatalogLabels()
