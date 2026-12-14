@@ -53,10 +53,10 @@ namespace SekhemaHelper
     }
 
     // Reads the runtime FloorData via the chain validated in SEKHEMA_WIP §8.11:
-    //   panel(=mapElement) +0x3A0 -> floorObj -> +0x1F8 (or +0x1B0) = FloorData
+    //   panel(=mapElement) +0x3A8 -> floorObj -> +0x1F8 (or +0x1B0) = FloorData
     public static class SekhemaReader
     {
-        private const int MapElement_FloorObjPtr = 0x3A0; // field [0x74] (0.5.5; was 0x3B8)
+        private const int MapElement_FloorObjPtr = 0x3A8; // PoE2 1.0
         private const int FloorObj_Flag25a = 0x25a;
         private const int FloorData_OffActive = 0x1F8;
         private const int FloorData_OffAlt = 0x1B0;

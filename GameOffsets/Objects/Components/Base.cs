@@ -30,6 +30,10 @@ namespace GameOffsets.Objects.Components
         // → BaseItemTypes row; (row + 0x00) is a pointer to the internal (metadata) base-type id.
         [FieldOffset(0x0018)] public IntPtr BaseItemTypesRowPtr;
 
+        public const int FlagsOffset = 0xC7;
+        public const byte CorruptedMask = 0x01;
+        [FieldOffset(FlagsOffset)] public byte Flags;
+
         /// <summary>Offset within <see cref="DisplayNameRowPtr" />'s row of the std::wstring display name.</summary>
         public const int DisplayNameOffset = 0x30;
     }

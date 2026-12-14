@@ -77,30 +77,7 @@ namespace Atlas
     }
 
     /// <summary>
-    ///     One node on the PoE2 endgame atlas (verified live for 0.5.x — 2026-06).
-    ///
-    ///     The atlas-node UiElement no longer carries map data inline (the 0.4.x layout where
-    ///     NodeName / Flags / BiomeId lived at +0x270 / +0x290 / +0x293 is gone). Instead all
-    ///     per-node map data is reached via a side allocation:
-    ///
-    ///         A = *(node + 0x10)         (Children StdVector .First — heap allocation larger
-    ///                                     than the declared 1-element vec; game uses the tail
-    ///                                     as per-node metadata storage)
-    ///         B = *(A + 0x20)            (per-node data block, ~0x300 bytes)
-    ///         C = *(B + 0x2A0)           (EndgameMaps.dat row wrapper)
-    ///
-    ///     Resolved fields:
-    ///         MapId         = *(C + 0x00) → wstring header → buffer @ +0x00 (UTF-16, null-term)
-    ///         Flavor text   = *(C + 0x20) → UTF-16 buffer
-    ///         Completion    = *(C + 0x10) as int64 (≥ 2 → completed at least once)
-    ///         BiomeId       = byte at B + 0x2CE
-    ///                         (0=Water, 1=Mountain, 2=Grass, 3=Forest, 4=Swamp, 5=Desert,
-    ///                          6=Ezomyte City, 7=Faridun City, 8=Vaal City, 9=Breach City,
-    ///                          10=Ocean, 11=Island, 12=Oriath City — matches biome.json)
-    ///         LockStatus    = int32 at B + 0x2DC (-1 = locked / inaccessible; ≥ 0 = unlocked)
-    ///         Grid coords   = node + 0x320 (x), node + 0x324 (y)  [also duplicated at B+0x2C0/+0x2C4]
-    ///
-    ///     This struct is not a memory layout — it's a snapshot read once per node per frame.
+    ///     Snapshot of an endgame atlas node. In PoE2 1.0 the map data is inline in the widget.
     /// </summary>
     public struct AtlasNode
     {
@@ -123,11 +100,6 @@ namespace Atlas
         /// </summary>
         public readonly string MapName => MapId ?? string.Empty;
 
-        // Per-node data block (B) field offsets. 0.5.5: grid/biome/map-row -0x10.
-        private const int StatusByteOffset = 0x2BF;
-        private const int GridOffset = 0x310;
-        private const int BiomeIdOffset = 0x2BE;
-        private const int MapRowPtrOffset = 0x290;
         private const byte AccessibleBit = 0x01;      // bit 0 = unlocked / accessible (also set on completed)
         private const byte CompletedBit = 0x02;       // bit 1 = completed at least once
 
@@ -139,24 +111,11 @@ namespace Atlas
 
             node.UiElementBase = Atlas.Read<UiElementBaseOffset>(nodeAddr);
 
-            // Grid coords (per-node, stable offset).
-            // TODO(review 2026-06): reviewer says grid coords already live in the UiElement base
-            // struct, so the ad-hoc +0x320 read is unnecessary — replace with a named field on
-            // UiElementBaseOffset once the exact offset is confirmed in Ghidra.
-            node.GridPosition = Atlas.Read<StdTuple2D<int>>(IntPtr.Add(nodeAddr, GridOffset));
+            node.GridPosition = Atlas.Read<StdTuple2D<int>>(nodeAddr + AtlasNodeOffsets.GridPositionOffset);
+            var b = nodeAddr + AtlasNodeOffsets.DataOffset;
+            node.BiomeId = Atlas.Read<byte>(b + AtlasNodeDataOffsets.BiomeIdOffset);
 
-            // Walk the chain into the per-node data block (B).
-            var a = Atlas.Read<IntPtr>(IntPtr.Add(nodeAddr, 0x10));
-            if (a == IntPtr.Zero)
-                return node;
-
-            var b = Atlas.Read<IntPtr>(IntPtr.Add(a, 0x20));
-            if (b == IntPtr.Zero)
-                return node;
-
-            node.BiomeId = Atlas.Read<byte>(IntPtr.Add(b, BiomeIdOffset));
-
-            // Both node states come from the status byte at B+0x2CF, each bit found via Research's
+            // Both node states come from the status byte, each bit found via Research's
             // --status-scan (bit-scan over labelled nodes for the bit that perfectly separates the
             // groups — avoids the per-sample overfit that sank earlier guesses):
             //   bit 0x02 (completed)  : 11 known-completed vs 27 not — sole separating bit.
@@ -166,11 +125,11 @@ namespace Atlas
             // region nodes (gated in-game yet lock != -1, so they wrongly showed as accessible).
             // TODO: a "failed" state exists (accessible map the player failed) — sample it to see
             // whether another bit of this byte encodes it.
-            byte status = Atlas.Read<byte>(IntPtr.Add(b, StatusByteOffset));
+            byte status = Atlas.Read<byte>(b + AtlasNodeDataOffsets.StatusBitsOffset);
             bool completed = (status & CompletedBit) != 0;
             bool accessible = (status & AccessibleBit) != 0;
 
-            var c = Atlas.Read<IntPtr>(IntPtr.Add(b, MapRowPtrOffset));
+            var c = Atlas.Read<IntPtr>(b + AtlasNodeDataOffsets.MapDataOffset);
             if (c != IntPtr.Zero)
             {
                 // wrapper +0x00 → wstring header; header +0x00 → null-terminated UTF-16 buffer

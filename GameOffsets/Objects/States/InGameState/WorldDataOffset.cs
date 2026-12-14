@@ -18,8 +18,7 @@ namespace GameOffsets.Objects.States.InGameState
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct WorldAreaDetailsStruct
     {
-        // 0.5.5: 0xA0 -> 0x98 (live recovery 2026-09-05 hideout).
-        public const int WorldAreaDetailsRowPtrOff = 0x98;
+        public const int WorldAreaDetailsRowPtrOff = 0xA8;
         [FieldOffset(WorldAreaDetailsRowPtrOff)] public IntPtr WorldAreaDetailsRowPtr; // WorldArea.dat row
     }
 
@@ -33,7 +32,7 @@ namespace GameOffsets.Objects.States.InGameState
         // First value is changing when we change the screen size (ratio)
         // 4 bytes before the matrix doesn't change
         // matrix is duplicated, meaning when first matrix finish, 2nd one start with exact same values.
-        [FieldOffset(0x108)] public Matrix4x4 WorldToScreenMatrix;
+        [FieldOffset(0xF8)] public Matrix4x4 WorldToScreenMatrix;
         // [FieldOffset(0xF0)] public Vector3 Position;
         // [FieldOffset(0x1C4)] public float ZFar;
     }

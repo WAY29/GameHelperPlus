@@ -24,8 +24,7 @@ namespace RunecraftHelper
     //          → for each node ptr N: station = *(N) − 0xA0, verified by *(station+0x10) == device addr
     //            (the sub-offset was 0x98 before the 2026-06-25 patch — see StationListenerSubOffset)
     // anchor (docs §6.8/6.10):
-    //   station+0x28 = rune row ptr; index = (rowPtr − runeTableBase)/0x68 (runeTableBase = *(*(station+0x30+0x28)))
-    //   (rune stride was 0x6c before the 2026-06-25 patch — see ExpeditionRuneStride)
+    //   station+0x28 = rune row ptr; index = (rowPtr − runeTableBase)/ExpeditionRuneStride
     //   station+0x3c = anchor hole index (0-based)
     public sealed partial class RunecraftHelperCore
     {
@@ -58,11 +57,7 @@ namespace RunecraftHelper
         // anchor +0x28, holder +0x30, sockets +0x38, anchor-pos +0x3c — kept their offsets). Re-verified
         // live: sub − station == 0xA0, station+0x00 = in-module RuneStation vtable, station+0x10 = device.
         private const int StationListenerSubOffset = 0xA0;
-        // Expedition2Runes row stride. Was 0x6c (108) until the 2026-06-25 patch shrank the .dat row to
-        // 104 bytes (dump logs "Expedition2Runes ROWLEN 104!=schema 108"); the in-memory rune table
-        // mirrors the .dat layout, so the live stride is now 0x68. Re-verified live: (rowPtr−tableBase)
-        // = 0x9C0 = 24 × 0x68 exactly (0x6c would be misaligned).
-        private const int ExpeditionRuneStride = 0x68;
+        private const int ExpeditionRuneStride = 0x7C; // PoE2 1.0 Expedition2Runes.dat
         private const int RuneCount = 34;                  // Expedition2Runes rows 0..33
 
         // All 34 rune names, index-aligned with Expedition2Runes rows (fallback for runeNames, and the

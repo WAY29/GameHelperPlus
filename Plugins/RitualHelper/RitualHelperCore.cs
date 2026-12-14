@@ -16,9 +16,9 @@ namespace RitualHelper
     using GameHelper.RemoteEnums;
     using GameHelper.RemoteObjects.Components;
     using GameHelper.RemoteObjects.States.InGameStateObjects;
+    using GameHelper.RemoteObjects.UiElement;
     using GameOffsets.Objects.States.InGameState;
     using GameOffsets.Objects.UiElement;
-    using GameOffsets.Natives;
     using ImGuiNET;
     using Newtonsoft.Json;
 
@@ -28,17 +28,12 @@ namespace RitualHelper
         private readonly HashSet<string> alertedItemsThisSession = new(StringComparer.OrdinalIgnoreCase);
         private readonly CurrencyIconLoader currencyIcons = new();
 
-        // Displayed-text std::wstring offset on a UiElement (used by the BFS fallback signature scan).
-        private const int UiElementTextOffset = UiElementBaseOffset.NameWStringOff;
-
         // Signature strings that only render while the ritual tribute shop is open.
         private static readonly string[] RitualSignatureTexts = { "Rituals Remaining", "tribute to the king" };
 
         private MethodInfo? readUiOffsetMethod;
         private MethodInfo? readStdVectorMethod;
         private MethodInfo? readIntPtrMethod;
-        private MethodInfo? readStdWStringStructMethod;
-        private MethodInfo? readStdWStringMethod;
         private object? handleObj;
         private bool wasRitualWindowOpen;
         private bool iconsReloadPending;
@@ -172,9 +167,6 @@ namespace RitualHelper
                     this.readUiOffsetMethod = readMemMethod.MakeGenericMethod(typeof(UiElementBaseOffset));
                     this.readStdVectorMethod = readVectorMethod.MakeGenericMethod(typeof(IntPtr));
                     this.readIntPtrMethod = readMemMethod.MakeGenericMethod(typeof(IntPtr));
-                    this.readStdWStringStructMethod = readMemMethod.MakeGenericMethod(typeof(StdWString));
-                    this.readStdWStringMethod = System.Linq.Enumerable.First(
-                        methods, m => m.Name == "ReadStdWString" && m.GetParameters().Length == 1);
                 }
 
                 var gameUiAddr = Core.States.InGameStateObject.GameUi.Address;
@@ -533,7 +525,7 @@ namespace RitualHelper
         }
 
         // Cheap per-frame revalidation of a cached grid address: it must still read as a visible
-        // UiElement that holds at least one item-slot tile (entity at +0x4F8). Any read failure => invalid.
+        // UiElement that holds at least one item-slot tile. Any read failure => invalid.
         private bool IsValidRewardGrid(IntPtr gridAddr)
         {
             try
@@ -616,7 +608,7 @@ namespace RitualHelper
 
         private bool MatchesRitualSignature(IntPtr element)
         {
-            var text = this.ReadUiElementText(element);
+            var text = UiElementBase.ReadLabelText(element);
             if (text.Length < 6) return false;
             foreach (var sig in RitualSignatureTexts)
             {
@@ -627,7 +619,7 @@ namespace RitualHelper
         }
 
         // Among a parent's direct children, the one whose own children are mostly item-slot tiles
-        // (item entity at +0x4F8). Returns the best (>=2 tiles) or zero. Excludes the flask bar by
+        // (item entity at ItemPtrOff). Returns the best (>=2 tiles) or zero. Excludes the flask bar by
         // virtue of being reached from the shop-signature ancestor, not the HUD.
         private IntPtr FindRewardGridChild(IntPtr parent)
         {
@@ -665,20 +657,6 @@ namespace RitualHelper
             }
 
             return best;
-        }
-
-        private string ReadUiElementText(IntPtr element)
-        {
-            try
-            {
-                var ws = this.readStdWStringStructMethod!.Invoke(this.handleObj, new object[] { element + UiElementTextOffset });
-                if (ws == null) return string.Empty;
-                return this.readStdWStringMethod!.Invoke(this.handleObj, new object[] { ws }) as string ?? string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
-            }
         }
 
         private string BuildScoutText(string itemName, string? baseType)

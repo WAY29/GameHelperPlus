@@ -9,6 +9,7 @@ namespace CurrencyArbitrage
     using GameHelper;
     using GameHelper.Data;
     using GameHelper.Plugin;
+    using GameHelper.RemoteObjects.UiElement;
     using GameOffsets.Natives;
     using GameOffsets.Objects.UiElement;
 
@@ -37,36 +38,13 @@ namespace CurrencyArbitrage
 
     internal sealed class ExchangeReader
     {
-        private static readonly int[] PanelPath = { 114 };
-        private static readonly int[] WantQtyPath = { 114, 5 };
-        private static readonly int[] WantNamePath = { 114, 7 };
-        private static readonly int[] HaveQtyPath = { 114, 8 };
-        private static readonly int[] HaveNamePath = { 114, 10 };
-        private static readonly int[] UserRatioPath = { 114, 12 };
-        private static readonly int[] MarketRatioA = { 114, 13 };
-        private static readonly int[] MarketRatioB = { 114, 14 };
-        private static readonly int[] BookPath = { 123, 0, 0 };
-        private static readonly string[] PanelMarkers =
-        {
-            "通货交换", "通貨交換", "Currency Exchange",
-            "我需要的", "I Want", "我擁有的", "我拥有的", "I Have",
-        };
         private static readonly string[] BookMarkers =
         {
             "可用交易", "競爭交易", "竞争交易", "Available", "Competitive",
         };
-        private const int BookFirstRow = 6;
-        private const int BookCompetitiveStart = 18;
         private static readonly Regex RatioText = new(@"(\d+(?:\.\d+)?)\s*[:：∶]\s*(\d+(?:\.\d+)?)", RegexOptions.Compiled);
         private static readonly Regex BraceNum = new(@"\{(\d+(?:\.\d+)?)\}", RegexOptions.Compiled);
         private static readonly Regex OverflowRow = new(@"^\s*[<>]\s*\d", RegexOptions.Compiled);
-        private static readonly int[] TextOffsets =
-        {
-            UiElementBaseOffset.NameWStringOff,
-            UiElementBaseOffset.DisplayTextOff,
-            UiElementBaseOffset.StringIdPtrOff,
-        };
-        private const int TextOff = UiElementBaseOffset.NameWStringOff;
 
         private object? handle;
         private MethodInfo? readUi;
@@ -173,7 +151,7 @@ namespace CurrencyArbitrage
             var splitY = this.CompetitiveY(kids);
             var available = new List<BookLevel>();
             var competitive = new List<BookLevel>();
-            for (var i = BookFirstRow; i + 1 < kids.Length; i += 2)
+            for (var i = CurrencyExchangeUiOffsets.BookFirstRow; i + 1 < kids.Length; i += CurrencyExchangeUiOffsets.BookRowStride)
             {
                 var raw = this.ReadAnyText(kids[i]);
                 if (OverflowRow.IsMatch(raw))
@@ -195,7 +173,7 @@ namespace CurrencyArbitrage
 
                 var level = new BookLevel(left, right, inventory);
                 PluginUiElementReflection.TryGetAbsoluteRect(kids[i], out var pos, out _, requireVisible: false);
-                var bid = splitY < float.MaxValue ? pos.Y >= splitY : i >= BookCompetitiveStart;
+                var bid = splitY < float.MaxValue ? pos.Y >= splitY : i >= CurrencyExchangeUiOffsets.BookCompetitiveStart;
                 if (!bid)
                 {
                     if (available.Count < 5)
@@ -218,7 +196,7 @@ namespace CurrencyArbitrage
 
         private float CompetitiveY(IntPtr[] kids)
         {
-            var n = Math.Min(kids.Length, BookFirstRow);
+            var n = Math.Min(kids.Length, CurrencyExchangeUiOffsets.BookFirstRow);
             for (var i = 0; i < n; i++)
             {
                 var text = this.ReadAnyText(kids[i]);
@@ -347,9 +325,9 @@ namespace CurrencyArbitrage
             PluginUiElementReflection.TryGetAbsoluteRect(wantEl, out result.WantPos, out result.WantSize, requireVisible: false);
             PluginUiElementReflection.TryGetAbsoluteRect(haveEl, out result.HavePos, out result.HaveSize, requireVisible: false);
             result.PanelOpen = (this.SlotVisible(wantEl) || this.SlotVisible(haveEl)) && this.HasShownChrome(kids);
-            if (kids.Length > 12)
+            if (kids.Length > CurrencyExchangeUiOffsets.UserRatioIndex)
             {
-                result.UserRatio = this.FirstRatio(kids[12]);
+                result.UserRatio = this.FirstRatio(kids[CurrencyExchangeUiOffsets.UserRatioIndex]);
             }
 
             var market = this.IndexOfLabel(kids, MarketLabels);
@@ -487,13 +465,14 @@ namespace CurrencyArbitrage
 
         private bool IsBookList(IntPtr address)
         {
-            if (!this.TryChildren(address, requireVisible: false, out var kids, out _) || kids.Length < BookFirstRow + 2)
+            if (!this.TryChildren(address, requireVisible: false, out var kids, out _) ||
+                kids.Length < CurrencyExchangeUiOffsets.BookFirstRow + CurrencyExchangeUiOffsets.BookRowStride)
             {
                 return false;
             }
 
             var header = false;
-            var n = Math.Min(kids.Length, BookFirstRow);
+            var n = Math.Min(kids.Length, CurrencyExchangeUiOffsets.BookFirstRow);
             for (var i = 0; i < n; i++)
             {
                 var text = this.ReadAnyText(kids[i]);
@@ -512,7 +491,7 @@ namespace CurrencyArbitrage
                 return false;
             }
 
-            PluginUiElementReflection.TryGetAbsoluteRect(kids[BookFirstRow], out _, out var size, requireVisible: false);
+            PluginUiElementReflection.TryGetAbsoluteRect(kids[CurrencyExchangeUiOffsets.BookFirstRow], out _, out var size, requireVisible: false);
             return size.X is >= 120 and <= 200 && size.Y is >= 30 and <= 70;
         }
 
@@ -637,40 +616,6 @@ namespace CurrencyArbitrage
             }
         }
 
-        private void ReadName(IntPtr gameUi, int[] path, out string id, out string text)
-        {
-            id = string.Empty;
-            text = string.Empty;
-            var addr = this.Resolve(gameUi, path);
-            if (addr == IntPtr.Zero)
-            {
-                return;
-            }
-
-            text = this.ReadText(addr).Split('\n')[0].Trim();
-            id = this.ReadItemId(addr);
-            if (this.TryChildren(addr, requireVisible: false, out var kids, out _))
-            {
-                foreach (var kid in kids)
-                {
-                    if (id.Length == 0)
-                    {
-                        id = this.ReadItemId(kid);
-                    }
-
-                    if (text.Length == 0)
-                    {
-                        text = this.ReadText(kid).Split('\n')[0].Trim();
-                    }
-                }
-            }
-
-            if (id.Length == 0 && text.Length > 0)
-            {
-                id = this.ResolveId(string.Empty, text);
-            }
-        }
-
         private string FirstRatio(IntPtr address)
         {
             return this.FirstRatio(address, 0);
@@ -749,16 +694,8 @@ namespace CurrencyArbitrage
 
         private string ReadAnyText(IntPtr element)
         {
-            foreach (var offset in TextOffsets)
-            {
-                var text = this.ReadAt(element, offset);
-                if (text.Length > 0)
-                {
-                    return text;
-                }
-            }
-
-            return string.Empty;
+            var text = this.ReadText(element);
+            return text.Length > 0 ? text : this.ReadAt(element, UiElementBaseOffset.StringIdPtrOff);
         }
 
         private string ReadAt(IntPtr element, int offset)
@@ -777,23 +714,6 @@ namespace CurrencyArbitrage
             {
                 return string.Empty;
             }
-        }
-
-        private IntPtr Resolve(IntPtr root, IReadOnlyList<int> path)
-        {
-            var current = root;
-            foreach (var index in path)
-            {
-                if (!this.TryChildren(current, requireVisible: false, out var kids, out _) ||
-                    index < 0 || index >= kids.Length)
-                {
-                    return IntPtr.Zero;
-                }
-
-                current = kids[index];
-            }
-
-            return current;
         }
 
         private bool TryChildren(IntPtr address, bool requireVisible, out IntPtr[] children, out bool visible)
@@ -820,23 +740,7 @@ namespace CurrencyArbitrage
             return true;
         }
 
-        private string ReadText(IntPtr element)
-        {
-            try
-            {
-                var ws = this.readWs!.Invoke(this.handle, [element + TextOff]);
-                if (ws == null)
-                {
-                    return string.Empty;
-                }
-
-                return this.readStr!.Invoke(this.handle, [ws]) as string ?? string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }
+        private string ReadText(IntPtr element) => UiElementBase.ReadLabelText(element);
 
         private string ReadItemId(IntPtr element)
         {

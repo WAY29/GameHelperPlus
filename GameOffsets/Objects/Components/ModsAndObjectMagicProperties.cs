@@ -7,8 +7,10 @@ namespace GameOffsets.Objects.Components
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct ModsOffsets
     {
+        public const int IdentifiedOffset = 0x90;
         [FieldOffset(0x000)] public ComponentHeader Header;
         [FieldOffset(0x000)] public ModsAndObjectMagicProperties Details0;
+        [FieldOffset(IdentifiedOffset)] public byte Identified;
     }
 
     [StructLayout(LayoutKind.Explicit, Pack = 1)]

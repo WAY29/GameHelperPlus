@@ -24,14 +24,7 @@ namespace StashUtilityPlus
 
     public sealed class StashUtilityPlusCore : PCore<StashUtilityPlusSettings>
     {
-        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
         private const float BorderMargin = 4f;
-        private static readonly int[][] StashTabsPaths =
-        {
-            new[] { 2, 0, 0, 0, 1, 1 },
-            new[] { 2, 0, 0, 0, 0, 1, 1 },
-        };
-        private static readonly int[] InventoryPath = { 5, 36 };
 
         private static readonly FieldInfo? CompAddrs =
             typeof(Entity).GetField("componentAddresses", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -1193,7 +1186,21 @@ namespace StashUtilityPlus
                 throw new InvalidOperationException("waystone");
             }
 
-            var stats = new Dictionary<string, int> { ["tier"] = 15, ["rarity"] = 40 };
+            var stats = new Dictionary<string, int> { ["tier"] = 15 };
+            ApplyWaystoneStats(stats, new Dictionary<GameStats, int>
+            {
+                [GameStats.map_item_drop_rarity_positive_percentage_final_from_map] = 40,
+                [GameStats.map_pack_size_positive_percentage_final_from_map] = 12,
+                [GameStats.map_number_of_magic_and_rare_packs_positive_percentage_final_and_rare_monster_modifiers_chance_positive_percentage_final_from_map] = 23,
+                [GameStats.map_monster_potency_positive_percentage_final_from_map] = 17,
+                [GameStats.map_map_item_drop_chance_positive_percentage_final_from_map] = 30,
+            }, quality: 5);
+            if (stats["rarity"] != 40 || stats["pack"] != 12 || stats["monsterrarity"] != 23 ||
+                stats["effect"] != 17 || stats["drop"] != 35)
+            {
+                throw new InvalidOperationException("waystone stat mapping");
+            }
+
             if (!Match(new RuleExpr { Stat = "tier", CountMin = 15 }, [], stats) ||
                 Match(new RuleExpr { Stat = "tier", CountMin = 16 }, [], stats) ||
                 !Match(new RuleExpr { Stat = "rarity", CountMin = 30, CountMax = 50 }, [], stats) ||
@@ -1260,7 +1267,7 @@ namespace StashUtilityPlus
                 return;
             }
 
-            foreach (var path in StashTabsPaths)
+            foreach (var path in ItemUiPaths.StashTabs)
             {
                 var tabs = this.ResolvePath(ui.LeftPanel.Address, path);
                 if (tabs == IntPtr.Zero)
@@ -1292,7 +1299,7 @@ namespace StashUtilityPlus
                 return;
             }
 
-            this.ProcessGrid(this.ResolvePath(ui.RightPanel.Address, InventoryPath));
+            this.ProcessGrid(this.ResolvePath(ui.RightPanel.Address, ItemUiPaths.Inventory));
         }
 
         private void ProcessStashTabs(IntPtr stashTabsContainer)
@@ -1304,11 +1311,11 @@ namespace StashUtilityPlus
             }
 
             var before = this.slots.Count;
-            var waystoneRoot = this.ResolvePath(active, new[] { 0, 1 });
+            var waystoneRoot = this.ResolvePath(active, ItemUiPaths.WaystoneTiers);
             if (waystoneRoot != IntPtr.Zero)
             {
                 var kids = this.ReadVec(this.ReadUi(waystoneRoot).ChildrensPtr);
-                if (kids.Length == 16)
+                if (kids.Length == ItemUiPaths.WaystoneTierCount)
                 {
                     this.ProcessWaystoneTab(kids);
                     if (this.slots.Count > before)
@@ -1318,7 +1325,7 @@ namespace StashUtilityPlus
                 }
             }
 
-            var normal = this.ResolvePath(active, new[] { 0, 0 });
+            var normal = this.ResolvePath(active, ItemUiPaths.NormalGrid);
             if (this.HasSize(normal))
             {
                 this.ProcessGrid(normal);
@@ -1328,7 +1335,7 @@ namespace StashUtilityPlus
                 }
             }
 
-            var flat = this.ResolvePath(active, new[] { 0 });
+            var flat = this.ResolvePath(active, ItemUiPaths.FlatGrid);
             if (this.HasSize(flat))
             {
                 this.ProcessGrid(flat);
@@ -1338,11 +1345,11 @@ namespace StashUtilityPlus
                 }
             }
 
-            var fragmentRoot = this.ResolvePath(active, new[] { 0, 0, 0, 1 });
+            var fragmentRoot = this.ResolvePath(active, ItemUiPaths.FragmentPages);
             if (fragmentRoot != IntPtr.Zero)
             {
                 var pages = this.ReadVec(this.ReadUi(fragmentRoot).ChildrensPtr);
-                if (pages.Length == 6)
+                if (pages.Length == ItemUiPaths.FragmentPageCount)
                 {
                     this.ProcessFragmentTabletsTab(pages);
                     if (this.slots.Count > before)
@@ -1383,19 +1390,19 @@ namespace StashUtilityPlus
                 return false;
             }
 
-            var waystone = this.ResolvePath(tab, new[] { 0, 1 });
-            if (waystone != IntPtr.Zero && this.ReadVec(this.ReadUi(waystone).ChildrensPtr).Length == 16)
+            var waystone = this.ResolvePath(tab, ItemUiPaths.WaystoneTiers);
+            if (waystone != IntPtr.Zero && this.ReadVec(this.ReadUi(waystone).ChildrensPtr).Length == ItemUiPaths.WaystoneTierCount)
             {
                 return true;
             }
 
-            var fragment = this.ResolvePath(tab, new[] { 0, 0, 0, 1 });
-            if (fragment != IntPtr.Zero && this.ReadVec(this.ReadUi(fragment).ChildrensPtr).Length == 6)
+            var fragment = this.ResolvePath(tab, ItemUiPaths.FragmentPages);
+            if (fragment != IntPtr.Zero && this.ReadVec(this.ReadUi(fragment).ChildrensPtr).Length == ItemUiPaths.FragmentPageCount)
             {
                 return true;
             }
 
-            return this.HasSize(this.ResolvePath(tab, new[] { 0, 0 })) || this.HasSize(this.ResolvePath(tab, new[] { 0 }));
+            return this.HasSize(this.ResolvePath(tab, ItemUiPaths.NormalGrid)) || this.HasSize(this.ResolvePath(tab, ItemUiPaths.FlatGrid));
         }
 
         private bool HasSize(IntPtr el) =>
@@ -1410,7 +1417,7 @@ namespace StashUtilityPlus
                     continue;
                 }
 
-                this.ProcessGrid(this.ResolvePath(page, new[] { 0, 0 }));
+                this.ProcessGrid(this.ResolvePath(page, ItemUiPaths.FragmentGrid));
                 return;
             }
         }
@@ -1852,13 +1859,18 @@ namespace StashUtilityPlus
             ReadRevive(mods.EnchantMods, ref revives);
             stats["revives"] = revives;
 
-            var fromMods = this.ReadModStats(mods);
-            stats["rarity"] = StatVal(fromMods, 8206);
-            stats["pack"] = StatVal(fromMods, 8207);
-            stats["monsterrarity"] = StatVal(fromMods, 8208);
-            stats["effect"] = StatVal(fromMods, 8209);
-            stats["drop"] = StatVal(fromMods, 8210) + this.ReadQuality(item);
+            ApplyWaystoneStats(stats, this.ReadModStats(mods), this.ReadQuality(item));
             return stats;
+        }
+
+        private static void ApplyWaystoneStats(Dictionary<string, int> stats, Dictionary<GameStats, int> fromMods, int quality)
+        {
+            stats["rarity"] = fromMods.GetValueOrDefault(GameStats.map_item_drop_rarity_positive_percentage_final_from_map);
+            stats["pack"] = fromMods.GetValueOrDefault(GameStats.map_pack_size_positive_percentage_final_from_map);
+            stats["monsterrarity"] = fromMods.GetValueOrDefault(
+                GameStats.map_number_of_magic_and_rare_packs_positive_percentage_final_and_rare_monster_modifiers_chance_positive_percentage_final_from_map);
+            stats["effect"] = fromMods.GetValueOrDefault(GameStats.map_monster_potency_positive_percentage_final_from_map);
+            stats["drop"] = fromMods.GetValueOrDefault(GameStats.map_map_item_drop_chance_positive_percentage_final_from_map) + quality;
         }
 
         private static void ReadRevive(List<(string name, (float value0, float value1) values)> mods, ref int revives)
@@ -1879,9 +1891,9 @@ namespace StashUtilityPlus
             }
         }
 
-        private Dictionary<int, int> ReadModStats(Mods mods)
+        private Dictionary<GameStats, int> ReadModStats(Mods mods)
         {
-            var stats = new Dictionary<int, int>();
+            var stats = new Dictionary<GameStats, int>();
             if (this.readModsOff == null || this.readStatVec == null || mods.Address == IntPtr.Zero)
             {
                 return stats;
@@ -1901,7 +1913,7 @@ namespace StashUtilityPlus
 
                 foreach (var row in rows)
                 {
-                    stats[row.key] = row.value;
+                    stats[(GameStats)row.key] = row.value;
                 }
             }
             catch
@@ -1923,16 +1935,13 @@ namespace StashUtilityPlus
 
             try
             {
-                return this.ReadInt(addr + 0x18);
+                return this.ReadInt(addr + QualityOffsets.ValueOffset);
             }
             catch
             {
                 return 0;
             }
         }
-
-        private static int StatVal(Dictionary<int, int> stats, int key) =>
-            stats.TryGetValue(key, out var v) ? v : 0;
 
         internal static int ParseWaystoneTier(string name, string path, string internalName)
         {

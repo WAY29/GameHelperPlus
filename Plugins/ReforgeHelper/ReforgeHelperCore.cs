@@ -16,19 +16,13 @@ namespace ReforgeHelper
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameHelper.Utils;
     using GameOffsets.Natives;
+    using GameOffsets.Objects.Components;
     using GameOffsets.Objects.UiElement;
     using ImGuiNET;
     using Newtonsoft.Json;
 
     public sealed class ReforgeHelperCore : PCore<ReforgeHelperSettings>
     {
-        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
-        private const int IdentifiedOffset = 0x90;
-        private static readonly int[] InventoryPath = { 5, 36 };
-        private static readonly int[] ButtonInner = { 3, 1, 0, 0, 1 };
-        private static readonly int[] ButtonParentInner = { 3, 1, 0, 0 };
-        private static readonly int[] ButtonTextInner = { 3, 1, 0, 0, 0 };
-        private static readonly int[] OutputInner = { 3, 1, 1, 0 };
         private static readonly FieldInfo? SettingsVisibleField =
             typeof(Core).Assembly.GetType("GameHelper.Settings.SettingsWindow")
                 ?.GetField("isSettingsWindowVisible", BindingFlags.NonPublic | BindingFlags.Static);
@@ -770,17 +764,15 @@ namespace ReforgeHelper
             var root = ui.Address;
             var skip = this.KnownPanels(ui);
             var kids = this.ReadVec(this.ReadUi(root).ChildrensPtr);
-            var p113 = this.ResolvePath(root, new[] { 113 });
-            var p3 = this.ResolvePath(root, new[] { 113, 3 });
-            var p31 = this.ResolvePath(root, new[] { 113, 3, 1 });
-            if (this.TryChain(p113, "113"))
+            var panel = kids.Length > ReforgeUiPaths.PanelIndex ? kids[ReforgeUiPaths.PanelIndex] : IntPtr.Zero;
+            if (this.TryChain(panel, ReforgeUiPaths.PanelIndex.ToString()))
             {
                 return true;
             }
 
             for (var i = 0; i < kids.Length; i++)
             {
-                if (i == 113 || skip.Contains(kids[i]))
+                if (i == ReforgeUiPaths.PanelIndex || skip.Contains(kids[i]))
                 {
                     continue;
                 }
@@ -791,10 +783,12 @@ namespace ReforgeHelper
                 }
             }
 
-            var btn = this.ResolvePath(root, new[] { 113, 3, 1, 0, 0, 1 });
-            var n311 = this.KidCount(this.ResolvePath(root, new[] { 113, 3, 1, 1 }));
+            var body = this.ResolvePath(panel, [ReforgeUiPaths.Row[0]]);
+            var row = this.ResolvePath(panel, ReforgeUiPaths.Row);
+            var btn = this.ResolvePath(panel, ReforgeUiPaths.Button);
+            var output = this.ResolvePath(panel, ReforgeUiPaths.OutputParent);
             this.benchNote =
-                $"kids={kids.Length} 113n={this.KidCount(p113)} n3={this.KidCount(p3)} n31={this.KidCount(p31)} n311={n311} btn={(btn != IntPtr.Zero)}";
+                $"kids={kids.Length} {ReforgeUiPaths.PanelIndex}n={this.KidCount(panel)} body={this.KidCount(body)} row={this.KidCount(row)} output={this.KidCount(output)} btn={(btn != IntPtr.Zero)}";
             return false;
         }
 
@@ -808,18 +802,18 @@ namespace ReforgeHelper
                 return false;
             }
 
-            var button = this.ResolvePath(panel, ButtonInner);
+            var button = this.ResolvePath(panel, ReforgeUiPaths.Button);
             if (button == IntPtr.Zero)
             {
-                button = this.ResolvePath(panel, ButtonParentInner);
+                button = this.ResolvePath(panel, ReforgeUiPaths.ButtonParent);
             }
 
             if (button == IntPtr.Zero)
             {
-                button = this.ResolvePath(panel, ButtonTextInner);
+                button = this.ResolvePath(panel, ReforgeUiPaths.ButtonText);
             }
 
-            var output = this.ResolvePath(panel, OutputInner);
+            var output = this.ResolvePath(panel, ReforgeUiPaths.Output);
             if (output == IntPtr.Zero)
             {
                 output = this.FindOutputWell(panel);
@@ -830,7 +824,7 @@ namespace ReforgeHelper
 
         private IntPtr FindOutputWell(IntPtr panel)
         {
-            var row = this.ResolvePath(panel, new[] { 3, 1 });
+            var row = this.ResolvePath(panel, ReforgeUiPaths.Row);
             if (row == IntPtr.Zero)
             {
                 return IntPtr.Zero;
@@ -843,7 +837,7 @@ namespace ReforgeHelper
                     return kid;
                 }
 
-                var inner = this.ResolvePath(kid, new[] { 0 });
+                var inner = this.ResolvePath(kid, ReforgeUiPaths.InnerWell);
                 if (this.IsWell(inner))
                 {
                     return inner;
@@ -880,7 +874,7 @@ namespace ReforgeHelper
                 return;
             }
 
-            var row = this.ResolvePath(this.benchPanel, new[] { 3, 1 });
+            var row = this.ResolvePath(this.benchPanel, ReforgeUiPaths.Row);
             if (row == IntPtr.Zero)
             {
                 return;
@@ -897,7 +891,7 @@ namespace ReforgeHelper
                 }
                 else
                 {
-                    var inner = this.ResolvePath(kid, new[] { 0 });
+                    var inner = this.ResolvePath(kid, ReforgeUiPaths.InnerWell);
                     if (this.IsWell(inner))
                     {
                         well = inner;
@@ -1040,10 +1034,10 @@ namespace ReforgeHelper
                 return false;
             }
 
-            var output = UiWalk(panel, OutputInner);
-            return this.AcceptBench(panel, UiWalk(panel, ButtonInner), output, tag + " btn") ||
-                   this.AcceptBench(panel, UiWalk(panel, ButtonParentInner), output, tag + " par") ||
-                   this.AcceptBench(panel, UiWalk(panel, ButtonTextInner), output, tag + " txt");
+            var output = UiWalk(panel, ReforgeUiPaths.Output);
+            return this.AcceptBench(panel, UiWalk(panel, ReforgeUiPaths.Button), output, tag + " btn") ||
+                   this.AcceptBench(panel, UiWalk(panel, ReforgeUiPaths.ButtonParent), output, tag + " par") ||
+                   this.AcceptBench(panel, UiWalk(panel, ReforgeUiPaths.ButtonText), output, tag + " txt");
         }
 
         private bool TrySizePanel(object? panel, string tag)
@@ -1229,7 +1223,7 @@ namespace ReforgeHelper
                 return;
             }
 
-            var grid = this.ResolvePath(ui.RightPanel.Address, InventoryPath);
+            var grid = this.ResolvePath(ui.RightPanel.Address, ItemUiPaths.Inventory);
             if (grid == IntPtr.Zero)
             {
                 return;
@@ -1917,7 +1911,7 @@ namespace ReforgeHelper
                 return true;
             }
 
-            return this.ReadByte(mods.Address + IdentifiedOffset) != 0;
+            return this.ReadByte(mods.Address + ModsOffsets.IdentifiedOffset) != 0;
         }
 
         private byte ReadByte(IntPtr addr) =>

@@ -138,6 +138,7 @@ namespace GameHelper.RemoteObjects.FilesStructures
 
             this.Id = id;
             this.Name = name;
+            this.Act = data.Act;
             this.IsTown = data.IsTown || this.Id == "HeistHub" || this.Id == "KalguuranSettlersLeague";
             this.HasWaypoint = data.HasWaypoint || this.Id == "HeistHub";
             this.IsHideout = this.Id.Contains("Hideout", StringComparison.OrdinalIgnoreCase) &&

@@ -103,5 +103,16 @@
   "atlas.show_connections": "顯示節點連線",
   "atlas.show_connections_hint": "繪製地圖冊連線圖——在相鄰地圖節點之間的每條連線上畫一條淡線，位於標籤與路線下方。",
   "atlas.connection_color": "連線顏色",
-  "atlas.connection_thickness": "連線粗細"
+  "atlas.connection_thickness": "連線粗細",
+  "atlas.hideouts": "玩家藏身處",
+  "atlas.show_hideout_window": "顯示藏身處獎勵視窗",
+  "atlas.show_hideout_window_hint": "按獎勵分組列出已載入的玩家藏身處。點選藏身處可顯示前往該處的路線。",
+  "atlas.show_hideout_labels": "在藏身處上方顯示獎勵",
+  "atlas.hideout_title": "藏身處獎勵",
+  "atlas.hideout_filter": "依獎勵或玩家名稱篩選…",
+  "atlas.hideout_clear_route": "清除路線",
+  "atlas.hideout_count": "已載入區域內的玩家藏身處：{0} 個",
+  "atlas.hideout_col_reward": "獎勵",
+  "atlas.hideout_col_count": "藏身處數量",
+  "atlas.hideout_col_away": "相距地圖數"
 }

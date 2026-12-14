@@ -53,6 +53,34 @@ namespace GameHelper.Utils
             int processSize
         )
         {
+            var result = Scan(handle, baseAddress, processSize, Patterns);
+            var fallback = StaticOffsetsPatterns.GameCullSizeFallback;
+            if (!result.ContainsKey(fallback.Name))
+            {
+                foreach (var match in Scan(handle, baseAddress, processSize, [fallback]))
+                {
+                    result.Add(match.Key, match.Value);
+                }
+            }
+
+            var missing = Patterns.Where(pattern => !result.ContainsKey(pattern.Name)).ToArray();
+            if (missing.Length > 0)
+            {
+                foreach (var pattern in missing)
+                {
+                    Console.WriteLine($"[PatternFinder] Missing pattern: {pattern}");
+                }
+
+                throw new Exception($"Couldn't find {missing.Length}/{Patterns.Length} patterns. " +
+                    $"Missing: {string.Join(", ", missing.Select(pattern => pattern.Name))}. Kindly fix the patterns.");
+            }
+
+            return result;
+        }
+
+        private static Dictionary<string, int> Scan(
+            SafeMemoryHandle handle, IntPtr baseAddress, int processSize, Pattern[] patterns)
+        {
             // This allows the algorithm to read X bytes more than MaxBytesObject.
             // Algorithm does this to find patterns between the chunks.
             // e.g.      1 5 {4
@@ -60,7 +88,7 @@ namespace GameHelper.Utils
             //           3 5 2
             //           each line shows a chunks
             //           {} shows the pattern we want to find.
-            var patternMaxLength = BiggestPatternLength();
+            var patternMaxLength = patterns.Max(pattern => pattern.Data.Length);
 
             // Underlying library silently crashes if the algorithm reads more than the processSize.
             // So lets find the total number of reads required and modify the number of byes to read
@@ -69,9 +97,9 @@ namespace GameHelper.Utils
 
             Dictionary<string, int> result = new();
 
-            var totalPatterns = Patterns.Length;
-            var claimed = new int[totalPatterns];
+            var totalPatterns = patterns.Length;
             var patternOffsets = new int[totalPatterns];
+            Array.Fill(patternOffsets, -1);
             var totalPatternsFound = 0;
 
             var pOptions = new ParallelOptions { MaxDegreeOfParallelism = 4 };
@@ -109,12 +137,12 @@ namespace GameHelper.Utils
 
                     for (var k = 0; k < totalPatterns; k++)
                     {
-                        if (Volatile.Read(ref claimed[k]) != 0)
+                        if (Volatile.Read(ref patternOffsets[k]) >= 0)
                         {
                             continue;
                         }
 
-                        var pattern = Patterns[k];
+                        var pattern = patterns[k];
                         var patternLength = pattern.Data.Length;
                         var isOddLengthPattern = patternLength % 2 != 0;
                         var middleOfOddLengthPattern = patternLength / 2;
@@ -150,72 +178,30 @@ namespace GameHelper.Utils
                             }
                         }
 
-                        if (!isAnyByteDifferent)
+                        if (!isAnyByteDifferent &&
+                            Interlocked.CompareExchange(ref patternOffsets[k], currentOffset + j, -1) == -1)
                         {
-                            // Overlapping chunks can match the same pattern twice. Claim once;
-                            // a double-count used to throw "non-unique pattern" and kill the
-                            // FindStaticAddresses coroutine, leaving GameNotLoaded until restart.
-                            if (Interlocked.CompareExchange(ref claimed[k], 1, 0) != 0)
-                            {
-                                continue;
-                            }
-
-                            patternOffsets[k] = currentOffset + j;
-                            if (Interlocked.Increment(ref totalPatternsFound) >= totalPatterns)
-                            {
-                                state2.Break();
-                                state1.Break();
-                            }
+                            Interlocked.Increment(ref totalPatternsFound);
                         }
+                    }
+
+                    if (Volatile.Read(ref totalPatternsFound) >= totalPatterns)
+                    {
+                        state2.Break();
+                        state1.Break();
                     }
                 });
             });
 
-            if (totalPatternsFound < totalPatterns)
-            {
-                var missingPatterns = Patterns
-                    .Where((_, index) => claimed[index] == 0)
-                    .ToArray();
-                var missingPatternNames = string.Join(", ", missingPatterns.Select(pattern => pattern.Name));
-
-                Console.WriteLine(
-                    $"[PatternFinder] Static-pattern scan found {totalPatternsFound}/{totalPatterns}. " +
-                    $"Missing: {missingPatternNames}");
-                foreach (var missingPattern in missingPatterns)
-                {
-                    Console.WriteLine($"[PatternFinder] Missing pattern: {missingPattern}");
-                }
-
-                throw new Exception(
-                    $"Couldn't find {missingPatterns.Length}/{totalPatterns} patterns. " +
-                    $"Missing: {missingPatternNames}. Kindly fix the patterns.");
-            }
-
             for (var i = 0; i < totalPatterns; i++)
             {
-                result.Add(Patterns[i].Name, patternOffsets[i] + Patterns[i].BytesToSkip);
+                if (patternOffsets[i] >= 0)
+                {
+                    result.Add(patterns[i].Name, patternOffsets[i] + patterns[i].BytesToSkip);
+                }
             }
 
             return result;
-        }
-
-        /// <summary>
-        ///     Gets the length of the biggest pattern.
-        /// </summary>
-        /// <returns>length of the biggest pattern.</returns>
-        private static int BiggestPatternLength()
-        {
-            var maxLength = 0;
-            foreach (var pattern in Patterns)
-            {
-                var currentPatternLength = pattern.Data.Length;
-                if (currentPatternLength > maxLength)
-                {
-                    maxLength = currentPatternLength;
-                }
-            }
-
-            return maxLength;
         }
 
         /// <summary>

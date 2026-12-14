@@ -127,6 +127,22 @@ namespace GameHelper.Plugin
                    (item = ptr) != IntPtr.Zero;
         }
 
+        /// <summary>Read a candidate tab container as one snapshot so the index and range agree.</summary>
+        public static bool TryReadStashTabs(IntPtr address, out StashTabContainerOffsets tabs, out int count)
+        {
+            tabs = default;
+            count = 0;
+            if (address == IntPtr.Zero || Core.Process?.Handle == null ||
+                !Core.Process.Handle.TryReadMemory(address, out tabs))
+            {
+                return false;
+            }
+
+            count = StashTabContainerOffsets.TabCount(tabs.StashTabs.First, tabs.StashTabs.Last, tabs.VisibleIndex);
+            return count > 0 && SafeMemoryHandle.IsValidAddress(tabs.StashTabs.First) &&
+                   SafeMemoryHandle.IsValidAddress(tabs.StashTabs.Last);
+        }
+
         /// <summary>
         ///     Resolves a UI element rectangle directly from its raw parent chain.
         ///     Plugin-created parent caches are intentionally empty, so relying on

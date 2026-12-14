@@ -121,7 +121,7 @@ namespace GameHelper.Data
         private static string cacheFilePath = Path.Combine("configs", "market_prices.json");
         private static DateTime lastFetchTime = DateTime.MinValue;
         private static int configuredSource = SourcePoe2Scout;
-        private static string configuredLeague = "Runes of Aldur";
+        private static string configuredLeague = LeagueProvider.DefaultLeague;
         private static int configuredRefreshMinutes = 5;
         private static int loadedSource = -1;
         private static string loadedLeague = string.Empty;
@@ -178,7 +178,7 @@ namespace GameHelper.Data
             var settings = GameHelper.Core.GHSettings;
             configuredSource = settings.MarketPriceSource == SourcePoeNinja ? SourcePoeNinja : SourcePoe2Scout;
             configuredLeague = string.IsNullOrWhiteSpace(settings.MarketLeague)
-                ? "Runes of Aldur"
+                ? LeagueProvider.DefaultLeague
                 : settings.MarketLeague.Trim();
             configuredRefreshMinutes = Math.Max(1, settings.MarketRefreshMinutes);
         }
@@ -747,7 +747,7 @@ namespace GameHelper.Data
         {
             try
             {
-                var json = await Http.GetStringAsync("https://poe2scout.com/api/poe2/Leagues").ConfigureAwait(false);
+                var json = await Http.GetStringAsync(LeagueProvider.ScoutLeaguesUrl).ConfigureAwait(false);
                 var token = ParseScoutResponse(json);
                 var leagues = token as JArray;
                 if (leagues == null && token is JObject root)
@@ -775,7 +775,7 @@ namespace GameHelper.Data
 
             try
             {
-                var url = $"https://poe2scout.com/api/poe2/Leagues/{leagueEscaped}/Currencies/ByCategory?Category=currency&ReferenceCurrency=chaos&PerPage=250&Page=1";
+                var url = $"{LeagueProvider.ScoutLeaguesUrl}/{leagueEscaped}/Currencies/ByCategory?Category=currency&ReferenceCurrency=chaos&PerPage=250&Page=1";
                 var json = await Http.GetStringAsync(url).ConfigureAwait(false);
                 var items = (ParseScoutResponse(json) as JObject)?["Items"] as JArray;
                 if (items != null)
@@ -821,7 +821,7 @@ namespace GameHelper.Data
             {
                 try
                 {
-                    var url = $"https://poe2scout.com/api/poe2/Leagues/{leagueEscaped}/Currencies/ByCategory?Category={category}&ReferenceCurrency=chaos&PerPage=250&Page={page}";
+                    var url = $"{LeagueProvider.ScoutLeaguesUrl}/{leagueEscaped}/Currencies/ByCategory?Category={category}&ReferenceCurrency=chaos&PerPage=250&Page={page}";
                     var json = await Http.GetStringAsync(url).ConfigureAwait(false);
                     if (ParseScoutResponse(json) is not JObject data) break;
                     pages = data["Pages"]?.Value<int?>() ?? 1;
@@ -875,7 +875,7 @@ namespace GameHelper.Data
             {
                 try
                 {
-                    var url = $"https://poe2scout.com/api/poe2/Leagues/{leagueEscaped}/Uniques/ByCategory?Category={category}&ReferenceCurrency=chaos&PerPage=250&Page={page}";
+                    var url = $"{LeagueProvider.ScoutLeaguesUrl}/{leagueEscaped}/Uniques/ByCategory?Category={category}&ReferenceCurrency=chaos&PerPage=250&Page={page}";
                     var json = await Http.GetStringAsync(url).ConfigureAwait(false);
                     if (ParseScoutResponse(json) is not JObject data) break;
                     pages = data["Pages"]?.Value<int?>() ?? 1;

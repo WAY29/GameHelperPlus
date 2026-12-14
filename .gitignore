@@ -13,6 +13,7 @@ runtime-backup/
 # Wartungs-Tool (maintain.ps1)
 .version-override
 .gordin-last-sync
+/scripts/sync-windows.local.sh
 
 # Runtime / lokale Daten
 imgui.ini

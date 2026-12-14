@@ -36,6 +36,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="json\ritualmods.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="json\ritualmods.json" LogicalName="Atlas2.ritualmods.json" />
     <None Update="json\mapcontent.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="icons\*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

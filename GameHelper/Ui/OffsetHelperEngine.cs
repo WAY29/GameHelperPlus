@@ -9,6 +9,8 @@ namespace GameHelper.Ui
     using System.Linq;
     using System.Reflection;
     using System.Runtime.InteropServices;
+    using GameHelper.Plugin;
+    using GameHelper.RemoteEnums;
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameHelper.Utils;
     using GameOffsets.Natives;
@@ -78,6 +80,7 @@ namespace GameHelper.Ui
             ["ObjectMagicProperties"] = typeof(ObjectMagicPropertiesOffsets),
             ["Player"] = typeof(PlayerOffsets),
             ["Positioned"] = typeof(PositionedOffsets),
+            ["Quality"] = typeof(QualityOffsets),
             ["Render"] = typeof(RenderOffsets),
             ["RenderItem"] = typeof(RenderItemOffsets),
             ["Shrine"] = typeof(ShrineOffsets),
@@ -85,6 +88,7 @@ namespace GameHelper.Ui
             ["Stats"] = typeof(StatsOffsets),
             ["StateMachine"] = typeof(StateMachineComponentOffsets),
             ["Targetable"] = typeof(TargetableOffsets),
+            ["Toggleable"] = typeof(ToggleableOffsets),
             ["Transitionable"] = typeof(TransitionableOffsets),
             ["TriggerableBlockage"] = typeof(TriggerableBlockageOffsets),
             ["WorldItem"] = typeof(WorldItemOffsets),
@@ -187,7 +191,8 @@ namespace GameHelper.Ui
                 }
 
                 var shortName = $"{tag}#{e.Id}";
-                if (entityRoots.Count < MaxRootsPerType * 4)
+                // Inventory items only have the ItemStruct prefix, not the world entity tail.
+                if (e is not Item && entityRoots.Count < MaxRootsPerType * 4)
                 {
                     entityRoots.Add(new Root(shortName, e.Address, e.Address));
                 }
@@ -214,6 +219,12 @@ namespace GameHelper.Ui
 
             AddEntity(area.Player, "Player");
             AddEntity(state.MouseOverEntity, "MouseOver");
+            area.ServerDataObject.PlayerInventories.TryGetValue(InventoryName.MainInventory1, out var inventory);
+            foreach (var item in InventoryItems(inventory))
+            {
+                AddEntity(item, item.Path[(item.Path.LastIndexOf('/') + 1)..]);
+            }
+
             var scanned = 0;
             foreach (var kv in area.AwakeEntities)
             {
@@ -247,6 +258,25 @@ namespace GameHelper.Ui
             result.Probes.Add(VerifyProbe("AreaInstanceOffsets", typeof(AreaInstanceOffsets), RootOne(area.Address), string.Empty, false, hints));
             result.Probes.Add(VerifyProbe("UiElementBaseOffset", typeof(UiElementBaseOffset), GatherUiRoots(), "Self", false, hints));
             AddWorldAreaProbes(result, state.CurrentWorldInstance, hints);
+            result.Probes.Add(VerifyProbe("ServerDataOffsets", typeof(ServerDataOffsets),
+                RootOne(area.ServerDataObject.Address), string.Empty, false, hints));
+            result.Probes.Add(VerifyProbe("InventoryStruct  ·  MainInventory1", typeof(InventoryStruct),
+                RootOne(inventory), string.Empty, false, hints));
+            var ui = state.GameUi;
+            var grid = ui.RightPanel.IsVisible
+                ? ImportantUiElements.ResolveChildAddress(ui.RightPanel.Address, ItemUiPaths.Inventory)
+                : IntPtr.Zero;
+            result.Probes.Add(VerifyProbe("Inventory grid  ·  RightPanel", typeof(UiElementBaseOffset),
+                RootOne(grid), "Self", false, hints));
+            result.Probes.Add(VerifyProbe(nameof(StashTabContainerOffsets), typeof(StashTabContainerOffsets),
+                RootOne(ui.LeftPanel.IsVisible ? FindStashContainer(ui.LeftPanel.Address) : IntPtr.Zero),
+                string.Empty, false, hints));
+            var atlasRoots = GatherAtlasRoots();
+            result.Probes.Add(VerifyProbe("AtlasNodeOffsets", typeof(AtlasNodeOffsets),
+                atlasRoots, string.Empty, false, hints));
+            result.Probes.Add(VerifyProbe("AtlasNodeDataOffsets", typeof(AtlasNodeDataOffsets),
+                atlasRoots.Select(r => new Root(r.Label, r.Address + AtlasNodeOffsets.DataOffset, r.Owner)).ToList(),
+                string.Empty, false, hints));
 
             result.Recount();
             return result;
@@ -537,6 +567,80 @@ namespace GameHelper.Ui
             return addr == IntPtr.Zero ? new List<Root>() : new List<Root> { new("root", addr, addr) };
         }
 
+        private static IEnumerable<Item> InventoryItems(IntPtr address)
+        {
+            var reader = Core.Process.Handle;
+            if (address == IntPtr.Zero || !reader.TryReadMemory<InventoryStruct>(address, out var inventory) ||
+                inventory.ItemList.TotalElements(IntPtr.Size) is <= 0 or > MaxEntitiesScanned)
+            {
+                yield break;
+            }
+
+            foreach (var slot in reader.ReadStdVector<IntPtr>(inventory.ItemList).Distinct())
+            {
+                if (slot != IntPtr.Zero && reader.TryReadMemory<InventoryItemStruct>(slot, out var entry) &&
+                    PluginUiElementReflection.TryValidateItemAddress(entry.Item, out _, out _))
+                {
+                    var item = new Item(entry.Item);
+                    if (item.IsValid && !string.IsNullOrEmpty(item.Path))
+                    {
+                        yield return item;
+                    }
+                }
+            }
+        }
+
+        private static IntPtr FindStashContainer(IntPtr leftPanel)
+        {
+            var candidates = ItemUiPaths.StashFrames.Concat(ItemUiPaths.StashTabs)
+                .Select(path => ImportantUiElements.ResolveChildAddress(leftPanel, path)).Prepend(leftPanel);
+            foreach (var address in candidates.Where(a => a != IntPtr.Zero).Distinct())
+            {
+                if (PluginUiElementReflection.TryReadStashTabs(address, out _, out _))
+                {
+                    return address;
+                }
+
+                if (Core.Process.Handle.TryReadMemory<IntPtr>(address + StashTabContainerOffsets.ContainerPtrOff, out var container) &&
+                    PluginUiElementReflection.TryReadStashTabs(container, out _, out _))
+                {
+                    return container;
+                }
+            }
+
+            return IntPtr.Zero;
+        }
+
+        private static List<Root> GatherAtlasRoots()
+        {
+            var roots = new List<Root>();
+            var atlas = Core.States.InGameStateObject.GameUi.Atlas;
+            if (atlas.Address == IntPtr.Zero)
+            {
+                return roots;
+            }
+
+            // Gather independently of parsed AtlasMaps: a broken data offset must not hide roots.
+            var count = Math.Min(atlas.TotalChildrens, 4096);
+            for (var i = 0; i < count && roots.Count < MaxRootsPerType; i++)
+            {
+                var node = atlas[i];
+                if (node == null || node.Address == IntPtr.Zero ||
+                    !Core.Process.Handle.TryReadMemory<uint>(node.Address + UiElementBaseOffset.FlagsOff, out var flags))
+                {
+                    continue;
+                }
+
+                var fingerprint = flags & ~0x800u;
+                if (fingerprint == (0x542EF3u & ~0x800u) || fingerprint == (0x442EF3u & ~0x800u))
+                {
+                    roots.Add(new Root($"Atlas[{i}]", node.Address, node.Address));
+                }
+            }
+
+            return roots;
+        }
+
         private static List<Root> GatherUiRoots()
         {
             var roots = new List<Root>();
@@ -548,7 +652,7 @@ namespace GameHelper.Ui
 
             void Add(string name, IntPtr addr)
             {
-                if (addr != IntPtr.Zero && roots.Count < MaxRootsPerType)
+                if (addr != IntPtr.Zero)
                 {
                     roots.Add(new Root(name, addr, addr));
                 }
@@ -558,9 +662,12 @@ namespace GameHelper.Ui
             Add("MiniMap", ui.MiniMap.Address);
             Add("WorldMapPanel", ui.WorldMapPanel.Address);
             Add("Atlas", ui.Atlas.Address);
+            Add("GemcuttingPanel", ui.GemcuttingPanel.Address);
+            Add("SupportGemcuttingPanel", ui.SupportGemcuttingPanel.Address);
             Add("LeftPanel", ui.LeftPanel.Address);
             Add("RightPanel", ui.RightPanel.Address);
             Add("ChatParent", ui.ChatParent.Address);
+            Add("GenericItemContainer", ui.GenericItemContainer.Address);
             return roots;
         }
 
@@ -591,7 +698,8 @@ namespace GameHelper.Ui
             // Unmapped markers have no layout — we can still confirm the component header
             // back-points to the owner, which proves the component pointer itself is real.
             var probeType = structType ?? typeof(ComponentHeader);
-            var take = Math.Min(roots.Count, MaxRootsPerType);
+            // UI roots are a short, explicit list. Sampling only the first six skips later panels.
+            var take = probeType == typeof(UiElementBaseOffset) ? roots.Count : Math.Min(roots.Count, MaxRootsPerType);
             for (var i = 0; i < take; i++)
             {
                 res.Roots.Add(VerifyRoot(probeType, roots[i].Label, roots[i].Address, roots[i].Owner, ownerAnchorField, hints));
@@ -952,6 +1060,10 @@ namespace GameHelper.Ui
             {
                 rows.Add(VectorRow(field.Name, bytes, offset));
             }
+            else if (fieldType == typeof(AtlasBadgeRange))
+            {
+                rows.Add(BadgeRangeRow(field.Name, bytes, offset));
+            }
             else if (fieldType == typeof(StdMap))
             {
                 rows.Add(MapRow(field.Name, bytes, offset));
@@ -1036,7 +1148,8 @@ namespace GameHelper.Ui
             // Vectors and the owner/self back-pointer always carry a hard invariant. A generic
             // pointer only counts once it has positively resolved (readable / in-module); an
             // ambiguous "weak" pointer is not treated as breakage.
-            return f.Kind is FieldKind.Vector or FieldKind.Map or FieldKind.OwnerPtr or FieldKind.EntityPointer ||
+            return (f.Kind is FieldKind.Vector or FieldKind.Map or FieldKind.OwnerPtr or FieldKind.EntityPointer &&
+                    f.Status is FieldStatus.Pass or FieldStatus.Fail) ||
                    (f.Kind == FieldKind.Vital && f.Status is FieldStatus.Pass or FieldStatus.Fail) ||
                    (f.Kind == FieldKind.Pointer && f.Status == FieldStatus.Pass);
         }
@@ -1104,6 +1217,10 @@ namespace GameHelper.Ui
                 {
                     rows.Add(VectorRow(name, buf, abs));
                 }
+                else if (ft == typeof(AtlasBadgeRange))
+                {
+                    rows.Add(BadgeRangeRow(name, buf, abs));
+                }
                 else if (ft == typeof(StdMap))
                 {
                     rows.Add(MapRow(name, buf, abs));
@@ -1123,6 +1240,15 @@ namespace GameHelper.Ui
                 else if (ft.IsValueType && !ft.IsPrimitive && !ft.IsEnum)
                 {
                     WalkStruct(ft, buf, abs, owner, ownerAnchorField, name, depth + 1, rows, hints);
+                }
+                else if (t == typeof(BaseOffsets) && f.Name == nameof(BaseOffsets.Flags) ||
+                         t == typeof(ToggleableOffsets) && f.Name == nameof(ToggleableOffsets.Flags))
+                {
+                    var corrupted = t == typeof(BaseOffsets);
+                    var mask = corrupted ? BaseOffsets.CorruptedMask : ToggleableOffsets.EnabledMask;
+                    var flag = corrupted ? "corrupted" : "enabled";
+                    rows.Add(new FieldRow(abs, name, FieldKind.Primitive,
+                        $"0x{buf[abs]:X2} ({flag}={(buf[abs] & mask) != 0})", FieldStatus.Weak, "compare with item state"));
                 }
                 else
                 {
@@ -1168,6 +1294,38 @@ namespace GameHelper.Ui
             var last = BitConverter.ToInt64(buf, abs + 8);
             var end = BitConverter.ToInt64(buf, abs + 16);
 
+            // These layouts have known element widths. Empty storage cannot prove an offset.
+            var stride = name switch
+            {
+                nameof(AreaInstanceOffsets.ContentTags) => 4,
+                nameof(AreaInstanceOffsets.AreaStats) or nameof(AreaInstanceOffsets.MapMods) => 8,
+                nameof(AreaInstanceOffsets.GraphRegions) => 0x98,
+                nameof(AreaInstanceOffsets.Environments) => Marshal.SizeOf<EnvironmentStruct>(),
+                nameof(InventoryStruct.ItemList) or nameof(ServerDataOffsets.PlayerServerDataPtr) => IntPtr.Size,
+                nameof(StashTabContainerOffsets.StashTabs) => StashTabContainerOffsets.EntryStride,
+                nameof(AtlasNodeOffsets.ContentVector) => 8, // stat id/value pairs
+                _ => 0,
+            };
+            if (stride != 0)
+            {
+                var empty = first == last && last <= end &&
+                    ((first == 0 && end == 0) || (IsValidPtr(first) && IsValidPtr(end)));
+                if (empty)
+                {
+                    return new FieldRow(abs, name, FieldKind.Vector, "empty", FieldStatus.Weak,
+                        "empty vector; no element evidence");
+                }
+
+                var valid = IsValidPtr(first) && IsValidPtr(last) && IsValidPtr(end) &&
+                    first < last && last <= end && (last - first) % stride == 0 &&
+                    (end - first) % stride == 0 && TestRead(first) &&
+                    Core.Process.Handle.TryReadMemory<byte>(new IntPtr(last - 1), out _);
+                return new FieldRow(abs, name, FieldKind.Vector,
+                    $"first={Hex(first)} last={Hex(last)} end={Hex(end)}",
+                    valid ? FieldStatus.Pass : FieldStatus.Fail,
+                    valid ? $"readable {stride}-byte element range" : "typed vector shape violated");
+            }
+
             if (first == 0 && last == 0 && end == 0)
             {
                 return new FieldRow(abs, name, FieldKind.Vector, "empty", FieldStatus.Pass, "empty");
@@ -1183,6 +1341,24 @@ namespace GameHelper.Ui
             // A vector's byte offset is a hard invariant, so when it breaks we can point at where
             // a well-formed vector actually sits — the offset probably just shifted this patch.
             return new FieldRow(abs, name, FieldKind.Vector, $"first=0x{first:X} last=0x{last:X} end=0x{end:X}", FieldStatus.Fail, "vector shape violated" + ScanForVector(buf, abs));
+        }
+
+        private static FieldRow BadgeRangeRow(string name, byte[] buf, int abs)
+        {
+            var begin = BitConverter.ToInt64(buf, abs);
+            var end = BitConverter.ToInt64(buf, abs + 8);
+            if (begin == end && (begin == 0 || IsValidPtr(begin)))
+            {
+                return new FieldRow(abs, name, FieldKind.Vector, "empty", FieldStatus.Weak,
+                    "empty range; no badge evidence");
+            }
+
+            var valid = IsValidPtr(begin) && IsValidPtr(end) && end > begin &&
+                end - begin <= 4096 && TestRead(begin) &&
+                Core.Process.Handle.TryReadMemory<byte>(new IntPtr(end - 1), out _);
+            return new FieldRow(abs, name, FieldKind.Vector, $"{Hex(begin)}..{Hex(end)}",
+                valid ? FieldStatus.Pass : FieldStatus.Fail,
+                valid ? "readable badge byte range" : "badge range violated");
         }
 
         private static FieldRow MapRow(string name, byte[] buf, int abs)

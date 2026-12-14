@@ -9,10 +9,12 @@ namespace RunecraftHelper
     using System.Threading;
     using System.Threading.Tasks;
     using GameHelper;
+    using GameHelper.RemoteEnums;
     using GameHelper.RemoteEnums.Entity;
     using GameHelper.RemoteObjects.Components;
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameOffsets.Natives;
+    using GameOffsets.Objects.States.InGameState;
     using GameOffsets.Objects.UiElement;
     using ImGuiNET;
     using Newtonsoft.Json;
@@ -20,8 +22,8 @@ namespace RunecraftHelper
     // Expedition explosive-chain planner — built brick-by-brick (see memory project-expedition-planner).
     //
     // BRICK 1 (+walkable, +chain): data read + debug window + a "grid value" world overlay. No route
-    // planning yet. Reads the detonator (chain start), explosive counts from the in-game controller
-    // (total @ +0x2b0, placed vector @ +0x220), placed charge entities, and candidate targets.
+    // planning yet. Reads the detonator (chain start), counts from the controller's placement
+    // state, placed charge entities, and candidate targets.
     //
     // "Show grid value" draws, above each PLACED charge, three CHAIN-STEP distances from its previous
     // node (the previous-placed charge, or the detonator for the first): S = straight line, P = walkable
@@ -31,38 +33,24 @@ namespace RunecraftHelper
     // walked length.
     //
     // A* + walkability reuse SekhemaHelper/Radar's proven approach (WalkablePathfinder + LineWalker, copied
-    // since plugins can't reference each other). RE-verified: ExplosiveCounter HUD widget = GameUi→[97][9]
-    // [17][1] (GameUi = UiRoot[1]); widget+0x378 = controller; controller+0x2b0 (byte) = TOTAL explosives;
-    // controller+0x220 = std::vector<placed charge>.
+    // since plugins can't reference each other).
     public sealed partial class RunecraftHelperCore
     {
         private static readonly int[] ExpWidgetPath = { 97, 9, 17, 1 };
-        private const int ExpControllerOffset = 0x378;
-        private const int ExpCtrlTotalOffset = 0x2b0;       // byte: total explosives
-        private const int ExpCtrlPlacedVecOffset = 0x220;   // std::vector<placed charge> {begin,end}
+        private const int ExpControllerOffset = 0x360;
+        private const int ExpCtrlPlacementStateOffset = 0x1E0;
+        private const int ExpPlacementTotalOffset = 0x68;
+        private const int ExpPlacementPlacedVecOffset = 0x40;
+        private const int ExpCtrlTypeIdOffset = 0x30;
+        private const int ExpCtrlTypeId = 0x33;
+        private const int ExpCtrlManagerOffset = 0x48;
+        private static readonly int[] ServerDataExpCtrlOffsets = { 0x2730, 0x2598, 0x2618 };
+        private const int ServerDataScanStart = 0x2400;
+        private const int ServerDataScanEnd = 0x2800;
 
-        // Stable controller anchor (RE 2026-06-28, PoE2 0.5.4HF3 — Ghidra ExpeditionExplosiveController_ctor,
-        // vtable 0x…3311e60). The controller is a ServerData field, NOT fundamentally a UI object:
-        // AreaInstance.PlayerInfo.ServerDataPtr (AreaInstance+0x598, +0x00) -> +0x2618 = controller. This source
-        // is UI-independent AND range-independent, so it survives walking away from the detonator and any UI
-        // child-index / state drift that broke the old GameUi->[97][9][17][1]->+0x378 path.
-        private const int AreaPlayerInfoOffset = 0x598;     // AreaInstance.PlayerInfo (ServerDataPtr @ +0x00)
-        private const int ServerDataExpCtrlOffset = 0x2618; // ServerData -> ExpeditionExplosiveController
-        private const int ServerDataScanStart = 0x2580;     // drift-recovery scan window around +0x2618
-        private const int ServerDataScanEnd = 0x26b0;
-
-        // Map/zone modifiers: the AreaInstance exposes its active mods as a std::vector<{ i32 StatsKey; i32 Value }>
-        // at +0x158 (begin) / +0x160 (end) — locale-free, Value = signed integer percent (RE 2026-07-03, obsidian
-        // poe2/MapMods, live-verified 0.5.4BHF3). The planner reads the Expedition placement-range / explosive-radius
-        // mods straight from here so they're applied automatically (no manual entry).
-        //
-        // NB: these StatsKeys are EMPIRICALLY confirmed against live zones — the numeric ids do NOT line up with the
-        // names in the dumped Stats.dat for 0.5.4b (the id space is misaligned/scrambled: e.g. the radius mod reads
-        // on key 13471 even though Stats.dat calls that row "explosives"). Confirm any new one by reading the vector
-        // in a zone that has the mod and matching the displayed %, not by the .dat name.
-        private const int AreaMapModsVecOffset = 0x158;
-        private const int StatMapExpeditionExplosiveRadiusPct = 13471;   // "Increased Expedition Explosive Radius" (confirmed: 36% zone)
-        private const int StatMapExpeditionPlacementRangePct = 13685;    // "Increased Expedition Explosive Placement Range" (confirmed: 32% zone)
+        private const int AreaMapModsVecOffset = AreaInstanceOffsets.MapModsOffset;
+        private const int StatMapExpeditionExplosiveRadiusPct = (int)GameStats.map_expedition_explosion_radius_positive_percentage;
+        private const int StatMapExpeditionPlacementRangePct = (int)GameStats.map_expedition_maximum_placement_distance_positive_percentage;
 
         private const string ExpDetonatorPath = "Metadata/MiscellaneousObjects/Expedition/ExpeditionDetonator";
         private const string ExpExplosivePath = "Metadata/MiscellaneousObjects/Expedition/ExpeditionExplosive";
@@ -236,7 +224,7 @@ namespace RunecraftHelper
         private const float ExpBaseBlastRadiusNormal = 30f;         // grid (0x1e)
 
         // The active base for the CURRENT map, chosen by the charge total (Grand vs normal). The Grand verdict is
-        // only trusted from a CONFIRMED total — the controller (ServerData+0x2618) or the in-game HUD counter.
+        // only trusted from a CONFIRMED total — the controller's placement state or the in-game HUD counter.
         // Before the first charge is placed the controller isn't allocated yet, so ExpEffectiveTotal() falls back
         // to the manual default (15 ⇒ would falsely read Grand and show 108/35 on a normal map for a few frames).
         // When unconfirmed we default to NORMAL physics: it's the safe direction (90<108 reach, 28<35 radius never
@@ -299,14 +287,13 @@ namespace RunecraftHelper
         private bool expHasDetonator;
         private bool expDetonatorActivated;  // detonator StateMachine "activated" != 0 ⇒ dig started, plan is locked in
         private Vector2 expDetonatorPos;
-        private int expTotalCharges;        // controller +0x2b0
-        private int expPlacedFromCtrl;      // controller placed-vector count
+        private int expTotalCharges;        // placement state +0x68 (max charges for the map)
+        private int expPlacedFromCtrl;      // placement state +0x40 placed-vector count
         private int expPlacedFromEntities;  // distinct ExpeditionExplosive entity ids seen this area (accumulated)
         private readonly HashSet<uint> expPlacedIds = new();  // every placed-charge id seen — accumulates, so the
                                                               // count is right even for charges placed far apart
         private bool expCtrlResolved;
         private string expCtrlSource = "none";  // which path resolved the controller (debug/diagnostics)
-        private IntPtr expCtrlVtable;           // captured once for the drift-recovery scan to match against
         private bool expHudResolved;        // HUD remaining-counter read OK this scan (controller fallback)
         private int expHudTotal;            // HUD remaining + placed-from-entities = total charges (auto, monotonic)
         private int expHudRemaining;        // last HUD remaining-counter value read (range-independent)
@@ -962,9 +949,8 @@ namespace RunecraftHelper
 
         // Auto-detect this map's Expedition modifiers from the AreaInstance map-mods vector and feed them into the
         // planner's placement-distance / blast-radius %s (replaces the old manual sliders). Vector = std::vector<
-        // { i32 StatsKey; i32 Value }> at areaAddr+0x158 (begin) / +0x160 (end); Value is a signed integer percent.
+        // { i32 StatsKey; i32 Value }>; keys are Stats.dat row + 1, values are signed integer percentages.
         // Absent stat ⇒ 0 (no mod). Read failure ⇒ values left untouched (no flicker); a genuinely empty vector ⇒ 0.
-        // Keys are empirically confirmed (see constants) — the dumped Stats.dat names are misaligned for this build.
         private void ApplyExpeditionMapMods(IntPtr areaAddr)
         {
             if (areaAddr == IntPtr.Zero || this.processHandle == IntPtr.Zero) return;
@@ -1199,59 +1185,44 @@ namespace RunecraftHelper
             return true;
         }
 
-        // Resolve the ExpeditionExplosiveController. Source priority, each candidate validated by
-        // ExpControllerLooksValid before it's trusted:
-        //   (1) STABLE — AreaInstance -> ServerData (+0x598) -> +0x2618. UI-independent and range-independent;
-        //       this is the real home of the controller and the only source that stays correct as you walk the
-        //       map. The old fragile UI path drifted / read null, which is what destabilised the planner.
-        //   (2) UI widget +0x378 — only present while actively placing; kept purely as a fallback.
-        //   (3) Drift recovery — once we've seen a valid controller we know its vtable, so we can scan a small
-        //       ServerData window to re-find it if +0x2618 ever shifts on a patch (vtable-matched, so it can't
-        //       grab the wrong object).
+        // Resolve from ServerData first. The HUD widget only exists near the encounter.
         private bool TryGetExpeditionController(out IntPtr controller)
         {
             controller = IntPtr.Zero;
 
             var area = Core.States.InGameStateObject.CurrentAreaInstance;
-            IntPtr serverData = IntPtr.Zero;
-            if (area != null && area.Address != IntPtr.Zero)
-                serverData = this.ReadPtr(area.Address + AreaPlayerInfoOffset);
+            IntPtr serverData = area?.ServerDataObject?.Address ?? IntPtr.Zero;
 
-            // (1) Stable ServerData field.
+            // (1) Known ServerData slots, newest build first.
             if (serverData != IntPtr.Zero)
             {
-                var c = this.ReadPtr(serverData + ServerDataExpCtrlOffset);
-                if (this.ExpControllerLooksValid(c))
+                foreach (var off in ServerDataExpCtrlOffsets)
                 {
-                    this.CaptureControllerVtable(c);
-                    this.expCtrlSource = "serverData+0x2618";
+                    var c = this.ReadPtr(serverData + off);
+                    if (!this.ExpControllerLooksValid(c, serverData)) continue;
+                    this.expCtrlSource = $"GH serverData+0x{off:x}";
                     controller = c;
                     return true;
                 }
-            }
 
-            // (2) HUD widget fallback.
-            if (this.TryGetExpeditionWidget(out var widget))
-            {
-                var c = this.ReadPtr(widget + ExpControllerOffset);
-                if (this.ExpControllerLooksValid(c))
-                {
-                    this.CaptureControllerVtable(c);
-                    this.expCtrlSource = "widget+0x378";
-                    controller = c;
-                    return true;
-                }
-            }
-
-            // (3) Drift-recovery scan (only trusts an exact vtable match).
-            if (serverData != IntPtr.Zero && this.expCtrlVtable != IntPtr.Zero)
-            {
+                // (2) Recover shifted slots by checking the type and the owning ServerData pointer.
                 for (int off = ServerDataScanStart; off <= ServerDataScanEnd; off += 8)
                 {
                     var c = this.ReadPtr(serverData + off);
-                    if (c == IntPtr.Zero || this.ReadPtr(c) != this.expCtrlVtable) continue;
-                    if (!this.ExpControllerLooksValid(c)) continue;
+                    if (!this.ExpControllerLooksValid(c, serverData)) continue;
                     this.expCtrlSource = $"serverData+0x{off:x} (scan)";
+                    controller = c;
+                    return true;
+                }
+            }
+
+            // (3) HUD widget fallback (exists only while standing at the detonator).
+            if (this.TryGetExpeditionWidget(out var widget))
+            {
+                var c = this.ReadPtr(widget + ExpControllerOffset);
+                if (this.ExpControllerLooksValid(c, serverData))
+                {
+                    this.expCtrlSource = $"widget+0x{ExpControllerOffset:x}";
                     controller = c;
                     return true;
                 }
@@ -1261,29 +1232,44 @@ namespace RunecraftHelper
             return false;
         }
 
-        // Structural validation (no build-specific vtable hardcode): a small total explosive count at +0x2b0
-        // and a well-formed placed-charge std::vector at +0x220 whose element count never exceeds the total.
-        // These invariants reject the unrelated objects that occupy the same ServerData slot outside expedition.
-        private bool ExpControllerLooksValid(IntPtr c)
+        // Structural validation, build-stable and self-verifying: the type id at +0x30 is the 0x33 the ctor
+        // passes to ServerController_ctorBase, and the manager pointer at +0x48 points back at the very
+        // ServerData we walked from. No vtable hardcode, no dependence on a field that patch days keep moving.
+        //
+        // This used to validate on "a small total at +0x2b0 and a placed vector no longer than it". On 0.5.5
+        // the class shrank (0x2b8 -> 0x278), +0x2b0 fell outside the object and read a neighbouring
+        // allocation, so the controller failed validation AT ITS CORRECT ADDRESS and the planner fell back to
+        // a guessed charge budget. A count is DATA -- the wrong thing to prove identity with.
+        private bool ExpControllerLooksValid(IntPtr c, IntPtr serverData)
         {
             if (c == IntPtr.Zero) return false;
-            if (!this.TryReadI32(c + ExpCtrlTotalOffset, out var raw)) return false;
-            int total = raw & 0xFF;
-            if (total < 1 || total > 64) return false;
-            if (!this.TryReadPlacedCount(c, out var placed)) return false;
-            return placed >= 0 && placed <= total;
+            if (!this.TryReadI32(c + ExpCtrlTypeIdOffset, out var typeId) || typeId != ExpCtrlTypeId) return false;
+            if (serverData == IntPtr.Zero) return this.ReadPtr(c) != IntPtr.Zero; // widget path: no back-ref to test
+            return this.ReadPtr(c + ExpCtrlManagerOffset) == serverData;
         }
 
-        // Read the placed-charge count from the controller's std::vector at +0x220, TOLERATING an empty
-        // (null) vector. Pre-placement the vector is genuinely {begin=0,end=0} — TryReadStdVector rejects
-        // that null begin, which used to make ExpControllerLooksValid fail and the controller "disappear"
-        // until the first charge was placed (symptom: "Controller + HUD unreadable", manual fallback shown).
-        // Empty ⇒ 0 placed; a non-empty vector must be 8-aligned with last ≥ first.
-        private bool TryReadPlacedCount(IntPtr c, out int placed)
+        // Resolve the placement-state sub-object that carries both counts (see the offsets above). The
+        // container at controller+0x1E0 is {begin,end,cap}; begin is the single element we want.
+        private bool TryGetExpPlacementState(IntPtr c, out IntPtr state)
+        {
+            state = IntPtr.Zero;
+            if (c == IntPtr.Zero) return false;
+            var s = this.ReadPtr(c + ExpCtrlPlacementStateOffset);
+            if (s == IntPtr.Zero) return false;
+            if (this.ReadPtr(s) == IntPtr.Zero) return false;   // must have a vtable
+            state = s;
+            return true;
+        }
+
+        // Read the placed-charge count from the placement state's std::vector, TOLERATING an empty (null)
+        // vector: before the first placement it is genuinely {begin=0,end=0}, and treating that as a
+        // failure used to make the controller "disappear" until a charge was placed.
+        // Empty ⇒ 0 placed; a non-empty vector must be 8-aligned (element = two int32) with last ≥ first.
+        private bool TryReadPlacedCount(IntPtr state, out int placed)
         {
             placed = 0;
             var buf = new byte[16];
-            if (!ReadProcessMemory(this.processHandle, c + ExpCtrlPlacedVecOffset, buf, (uint)buf.Length, out _))
+            if (!ReadProcessMemory(this.processHandle, state + ExpPlacementPlacedVecOffset, buf, (uint)buf.Length, out _))
                 return false;
             long first = BitConverter.ToInt64(buf, 0);
             long last = BitConverter.ToInt64(buf, 8);
@@ -1296,22 +1282,23 @@ namespace RunecraftHelper
             return true;
         }
 
-        // Remember the controller's vtable the first time a validated controller resolves, so the drift-recovery
-        // scan can match it exactly. Constant per game build, so capturing once per session is enough.
-        private void CaptureControllerVtable(IntPtr c)
-        {
-            if (this.expCtrlVtable != IntPtr.Zero) return;
-            var vt = this.ReadPtr(c);
-            if (vt != IntPtr.Zero) this.expCtrlVtable = vt;
-        }
-
         private bool TryReadExpeditionCounts(out int total, out int placed)
         {
             total = 0;
             placed = 0;
             if (!this.TryGetExpeditionController(out var c)) return false;
-            if (this.TryReadI32(c + ExpCtrlTotalOffset, out var raw)) total = raw & 0xFF;
-            this.TryReadPlacedCount(c, out placed);
+            if (!this.TryGetExpPlacementState(c, out var state)) return false;
+
+            // Range-check the total and report 0 = "unknown" rather than a fabricated budget: the HUD
+            // remaining-count path and the manual setting already cover an unknown total, and a wrong
+            // budget silently mis-plans a whole map.
+            if (this.TryReadI32(state + ExpPlacementTotalOffset, out var raw))
+            {
+                int t = raw & 0xFF;
+                if (t >= 1 && t <= 64) total = t;
+            }
+
+            this.TryReadPlacedCount(state, out placed);
             return true;
         }
 

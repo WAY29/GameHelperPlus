@@ -1,0 +1,12 @@
+{
+  "plugin.description": "在祭祀幽魂周圍顯示作用範圍，角色進出範圍時改變圓圈顏色。",
+  "settings.enable_overlay": "顯示祭祀幽魂範圍圈",
+  "settings.hide_unfocused_or_paused": "遊戲失去焦點或暫停時隱藏",
+  "settings.inside_color": "角色在圈內時的顏色",
+  "settings.offset_x": "圓心 X 偏移",
+  "settings.offset_y": "圓心 Y 偏移",
+  "settings.offset_z": "高度偏移",
+  "settings.outside_color": "角色在圈外時的顏色",
+  "settings.radius": "半徑（公尺）",
+  "settings.thickness": "線條粗細"
+}

@@ -15,13 +15,14 @@ namespace AutoStash
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameHelper.Utils;
     using GameOffsets.Natives;
+    using GameOffsets.Objects.Components;
+    using GameOffsets.Objects.States.InGameState;
     using GameOffsets.Objects.UiElement;
     using ImGuiNET;
     using Newtonsoft.Json;
 
     public sealed class AutoStashCore : PCore<AutoStashSettings>
     {
-        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
         private const int InventoryCols = 12;
         private const int InventoryRows = 5;
         private const int ScanMs = 120;
@@ -35,26 +36,6 @@ namespace AutoStash
         private const float StashInsetX = -10f;
         private const float StashBelowFrame = 10f;
         private const int HudHideDelayMs = 400;
-        private const int StashTabContainerOff = 0x458;
-        private const int StashesBeginOff = 0x358;
-        private const int StashesEndOff = 0x360;
-        private const int VisibleStashIndexOff = 0x370;
-        private const int StashEntryStride = 0x90;
-        private const int PlayerServerDataPtrOff = 0x48;
-        private const int ServerStashTabSize = 104;
-        private const int BaseFlagsOffset = 0xC7;
-        private const byte CorruptedBit = 0x01;
-        private static readonly int[][] StashFramePaths =
-        {
-            new[] { 2, 0, 0, 0 },
-            new[] { 2 },
-        };
-        private static readonly int[] InventoryPath = { 5, 36 };
-        private static readonly int[][] StashTabsPaths =
-        {
-            new[] { 2, 0, 0, 0, 1, 1 },
-            new[] { 2, 0, 0, 0, 0, 1, 1 },
-        };
 
         private readonly Stopwatch scanTimer = Stopwatch.StartNew();
         private readonly Dictionary<ActionKind, bool> hotkeyWasDown = new();
@@ -823,7 +804,7 @@ namespace AutoStash
             PluginUiElementReflection.TryGetAbsoluteRect(ui.RightPanel.Address, out this.inventoryPanelPos, out this.inventoryPanelSize);
             if (ui.RightPanel.IsVisible)
             {
-                var root = this.ResolvePath(ui.RightPanel.Address, InventoryPath);
+                var root = this.ResolvePath(ui.RightPanel.Address, ItemUiPaths.Inventory);
                 this.inventoryGrid = this.BuildGrid("inventory", root, true);
             }
 
@@ -853,7 +834,7 @@ namespace AutoStash
                 return false;
             }
 
-            foreach (var path in StashFramePaths)
+            foreach (var path in ItemUiPaths.StashFrames)
             {
                 var el = this.ResolvePath(leftPanel, path);
                 if (this.IsUsableStashFrame(el, out pos, out size))
@@ -910,7 +891,7 @@ namespace AutoStash
                 }
 
                 if (this.TryReadStashTabContainer(cand) ||
-                    this.TryReadStashTabContainer(this.ReadPtr(cand + StashTabContainerOff)))
+                    this.TryReadStashTabContainer(this.ReadPtr(cand + StashTabContainerOffsets.ContainerPtrOff)))
                 {
                     return;
                 }
@@ -920,12 +901,12 @@ namespace AutoStash
         private IEnumerable<IntPtr> StashTabCandidates(IntPtr leftPanel)
         {
             yield return leftPanel;
-            foreach (var path in StashFramePaths)
+            foreach (var path in ItemUiPaths.StashFrames)
             {
                 yield return this.ResolvePath(leftPanel, path);
             }
 
-            foreach (var path in StashTabsPaths)
+            foreach (var path in ItemUiPaths.StashTabs)
             {
                 yield return this.ResolvePath(leftPanel, path);
             }
@@ -940,27 +921,7 @@ namespace AutoStash
 
         private bool TryReadStashTabContainer(IntPtr stc)
         {
-            if (stc == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            var first = this.ReadPtr(stc + StashesBeginOff);
-            var last = this.ReadPtr(stc + StashesEndOff);
-            var span = last.ToInt64() - first.ToInt64();
-            if (first == IntPtr.Zero || span <= 0 || span % StashEntryStride != 0)
-            {
-                return false;
-            }
-
-            var n = (int)(span / StashEntryStride);
-            if (n < 1 || n > 400)
-            {
-                return false;
-            }
-
-            var vis = (int)this.ReadPtr(stc + VisibleStashIndexOff).ToInt64();
-            if (vis < 0 || vis >= n)
+            if (!PluginUiElementReflection.TryReadStashTabs(stc, out var tabs, out var n))
             {
                 return false;
             }
@@ -969,7 +930,7 @@ namespace AutoStash
             var named = 0;
             for (var i = 0; i < n; i++)
             {
-                var name = this.ReadWString(first + (i * StashEntryStride));
+                var name = this.ReadWString(tabs.StashTabs.First + (i * StashTabContainerOffsets.EntryStride));
                 if (!string.IsNullOrWhiteSpace(name))
                 {
                     named++;
@@ -1004,7 +965,7 @@ namespace AutoStash
             }
 
             this.stashTabContainer = stc;
-            this.stashTabIndex = vis;
+            this.stashTabIndex = tabs.VisibleIndex;
             this.stashTabSkipped = skipped;
             this.stashTabNames.Clear();
             this.stashTabNames.AddRange(names);
@@ -1017,7 +978,7 @@ namespace AutoStash
         {
             if (this.serverTabsVecOff >= 0 && this.serverTabAddOff >= 0 && this.TryServerTabEntry(index, name, out var entry))
             {
-                return (this.ReadU32(entry + this.serverTabAddOff) & 2) == 0;
+                return (this.ReadU32(entry + this.serverTabAddOff) & ServerStashTabOffsets.CanAddMask) == 0;
             }
 
             return IsBlockedTabName(name);
@@ -1063,7 +1024,7 @@ namespace AutoStash
                 return;
             }
 
-            var vecFirst = this.ReadPtr(sd + PlayerServerDataPtrOff);
+            var vecFirst = this.ReadPtr(sd + ServerDataOffsets.PlayerServerDataPtrOff);
             if (vecFirst == IntPtr.Zero)
             {
                 return;
@@ -1081,7 +1042,7 @@ namespace AutoStash
                 return;
             }
 
-            for (var off = 0x2E0; off <= 0x360; off += 8)
+            for (var off = ServerStashTabOffsets.ObjectScanStart; off <= ServerStashTabOffsets.ObjectScanEnd; off += IntPtr.Size)
             {
                 if (this.TryScanServerTabsObj(this.ReadPtr(player0 + off), uiNames, seen))
                 {
@@ -1097,15 +1058,15 @@ namespace AutoStash
                 return false;
             }
 
-            for (var off = 0x80; off <= 0x580; off += 8)
+            for (var off = ServerStashTabOffsets.VectorScanStart; off <= ServerStashTabOffsets.VectorScanEnd; off += IntPtr.Size)
             {
                 if (!this.TryMatchServerVec(obj, off, uiNames, out var begin))
                 {
                     continue;
                 }
 
-                var last = this.ReadPtr(obj + off + 8);
-                var count = (int)((last.ToInt64() - begin.ToInt64()) / ServerStashTabSize);
+                var last = this.ReadPtr(obj + off + IntPtr.Size);
+                var count = (int)((last.ToInt64() - begin.ToInt64()) / ServerStashTabOffsets.EntrySize);
                 var addOff = this.FindAddFlagOffset(begin, count, uiNames);
                 if (addOff < 0)
                 {
@@ -1133,14 +1094,14 @@ namespace AutoStash
             try
             {
                 begin = this.ReadPtr(obj + off);
-                var last = this.ReadPtr(obj + off + 8);
+                var last = this.ReadPtr(obj + off + IntPtr.Size);
                 var span = last.ToInt64() - begin.ToInt64();
-                if (begin == IntPtr.Zero || span <= 0 || span % ServerStashTabSize != 0)
+                if (begin == IntPtr.Zero || span <= 0 || span % ServerStashTabOffsets.EntrySize != 0)
                 {
                     return false;
                 }
 
-                var count = (int)(span / ServerStashTabSize);
+                var count = (int)(span / ServerStashTabOffsets.EntrySize);
                 if (count < 4 || count > 400 || Math.Abs(count - uiNames.Count) > 40)
                 {
                     return false;
@@ -1150,7 +1111,7 @@ namespace AutoStash
                 var n = Math.Min(count, 64);
                 for (var i = 0; i < n; i++)
                 {
-                    var s = TabBaseName(this.ReadWString(begin + (i * ServerStashTabSize)));
+                    var s = TabBaseName(this.ReadWString(begin + (i * ServerStashTabOffsets.EntrySize)));
                     if (!string.IsNullOrWhiteSpace(s))
                     {
                         serverNames.Add(s);
@@ -1182,7 +1143,7 @@ namespace AutoStash
             var map = new Dictionary<string, IntPtr>(StringComparer.Ordinal);
             for (var i = 0; i < count; i++)
             {
-                var entry = begin + (i * ServerStashTabSize);
+                var entry = begin + (i * ServerStashTabOffsets.EntrySize);
                 var s = TabBaseName(this.ReadWString(entry));
                 if (!string.IsNullOrWhiteSpace(s) && !map.ContainsKey(s))
                 {
@@ -1203,12 +1164,12 @@ namespace AutoStash
                 return -1;
             }
 
-            for (var off = 0x20; off < ServerStashTabSize; off++)
+            for (var off = ServerStashTabOffsets.FlagsScanStart; off < ServerStashTabOffsets.EntrySize; off++)
             {
                 var ok = true;
                 foreach (var (entry, blocked) in pairs)
                 {
-                    var noAdd = (this.ReadU32(entry + off) & 2) == 0;
+                    var noAdd = (this.ReadU32(entry + off) & ServerStashTabOffsets.CanAddMask) == 0;
                     if (noAdd != blocked)
                     {
                         ok = false;
@@ -1234,18 +1195,18 @@ namespace AutoStash
             }
 
             var begin = this.ReadPtr(this.serverTabsObj + this.serverTabsVecOff);
-            var last = this.ReadPtr(this.serverTabsObj + this.serverTabsVecOff + 8);
+            var last = this.ReadPtr(this.serverTabsObj + this.serverTabsVecOff + IntPtr.Size);
             var span = last.ToInt64() - begin.ToInt64();
-            if (begin == IntPtr.Zero || span <= 0 || span % ServerStashTabSize != 0)
+            if (begin == IntPtr.Zero || span <= 0 || span % ServerStashTabOffsets.EntrySize != 0)
             {
                 return false;
             }
 
-            var count = (int)(span / ServerStashTabSize);
+            var count = (int)(span / ServerStashTabOffsets.EntrySize);
             var baseName = TabBaseName(uiName);
             if ((uint)index < (uint)count)
             {
-                var atIndex = begin + (index * ServerStashTabSize);
+                var atIndex = begin + (index * ServerStashTabOffsets.EntrySize);
                 if (TabBaseName(this.ReadWString(atIndex)) == baseName)
                 {
                     entry = atIndex;
@@ -1255,7 +1216,7 @@ namespace AutoStash
 
             for (var i = 0; i < count; i++)
             {
-                var cur = begin + (i * ServerStashTabSize);
+                var cur = begin + (i * ServerStashTabOffsets.EntrySize);
                 if (TabBaseName(this.ReadWString(cur)) == baseName)
                 {
                     entry = cur;
@@ -1268,7 +1229,7 @@ namespace AutoStash
 
         private IntPtr ResolveActiveTab(IntPtr leftPanel)
         {
-            foreach (var path in StashTabsPaths)
+            foreach (var path in ItemUiPaths.StashTabs)
             {
                 var tabsRoot = this.ResolvePath(leftPanel, path);
                 if (tabsRoot == IntPtr.Zero)
@@ -1304,28 +1265,28 @@ namespace AutoStash
                 return false;
             }
 
-            if (this.HasGrid(this.ResolvePath(tab, new[] { 0, 0 })))
+            if (this.HasGrid(this.ResolvePath(tab, ItemUiPaths.NormalGrid)))
             {
                 return true;
             }
 
-            var waystones = this.ResolvePath(tab, new[] { 0, 1 });
-            if (waystones != IntPtr.Zero && this.ReadVec(this.ReadUi(waystones).ChildrensPtr).Length == 16)
+            var waystones = this.ResolvePath(tab, ItemUiPaths.WaystoneTiers);
+            if (waystones != IntPtr.Zero && this.ReadVec(this.ReadUi(waystones).ChildrensPtr).Length == ItemUiPaths.WaystoneTierCount)
             {
                 return true;
             }
 
-            var fragments = this.ResolvePath(tab, new[] { 0, 0, 0, 1 });
-            return fragments != IntPtr.Zero && this.ReadVec(this.ReadUi(fragments).ChildrensPtr).Length == 6;
+            var fragments = this.ResolvePath(tab, ItemUiPaths.FragmentPages);
+            return fragments != IntPtr.Zero && this.ReadVec(this.ReadUi(fragments).ChildrensPtr).Length == ItemUiPaths.FragmentPageCount;
         }
 
         private void CollectStash(IntPtr tab)
         {
-            var waystones = this.ResolvePath(tab, new[] { 0, 1 });
+            var waystones = this.ResolvePath(tab, ItemUiPaths.WaystoneTiers);
             if (waystones != IntPtr.Zero)
             {
                 var tiers = this.ReadVec(this.ReadUi(waystones).ChildrensPtr);
-                if (tiers.Length == 16)
+                if (tiers.Length == ItemUiPaths.WaystoneTierCount)
                 {
                     this.CollectWaystoneTab(tiers);
                     if (this.stashGrids.Count > 0)
@@ -1335,8 +1296,8 @@ namespace AutoStash
                 }
             }
 
-            if (this.TryAddStashGrid("stash", this.ResolvePath(tab, new[] { 0, 0 })) ||
-                this.TryAddStashGrid("flat", this.ResolvePath(tab, new[] { 0 })))
+            if (this.TryAddStashGrid("stash", this.ResolvePath(tab, ItemUiPaths.NormalGrid)) ||
+                this.TryAddStashGrid("flat", this.ResolvePath(tab, ItemUiPaths.FlatGrid)))
             {
                 return;
             }
@@ -1389,14 +1350,14 @@ namespace AutoStash
 
         private void CollectFragmentTab(IntPtr tab)
         {
-            var fragments = this.ResolvePath(tab, new[] { 0, 0, 0, 1 });
+            var fragments = this.ResolvePath(tab, ItemUiPaths.FragmentPages);
             if (fragments == IntPtr.Zero)
             {
                 return;
             }
 
             var pages = this.ReadVec(this.ReadUi(fragments).ChildrensPtr);
-            if (pages.Length != 6)
+            if (pages.Length != ItemUiPaths.FragmentPageCount)
             {
                 return;
             }
@@ -1408,7 +1369,7 @@ namespace AutoStash
                     continue;
                 }
 
-                this.TryAddStashGrid("fragment", this.ResolvePath(page, new[] { 0, 0 }));
+                this.TryAddStashGrid("fragment", this.ResolvePath(page, ItemUiPaths.FragmentGrid));
             }
         }
 
@@ -2117,7 +2078,7 @@ namespace AutoStash
                 return false;
             }
 
-            return (this.ReadByte(baseComp.Address + BaseFlagsOffset) & CorruptedBit) != 0;
+            return (this.ReadByte(baseComp.Address + BaseOffsets.FlagsOffset) & BaseOffsets.CorruptedMask) != 0;
         }
 
         private uint ReadU32(IntPtr addr)

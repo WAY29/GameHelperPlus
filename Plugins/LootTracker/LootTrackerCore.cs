@@ -59,12 +59,12 @@ namespace LootTracker
         // ── Stack.Count read (entity component-map walk; offsets from GameOffsets EntityOffsets/StackOffsets) ──
         //      item entity   +0x10 ComponentListPtr        (std::vector<IntPtr>; component[i] by index)
         //      EntityDetails +0x28 ComponentLookUpPtr       (-> ComponentLookUpStruct)
-        //      ComponentLookUpStruct +0x28 ComponentsNameAndIndex (StdBucket; Data vector holds
-        //                                                    {NamePtr@+0x00, Index@+0x08} records, stride 0x10)
+        //      ComponentLookUpStruct +0x28 ComponentsNameAndIndex (StdVector of
+        //                                  {NamePtr@+0x00, Index@+0x08} records, stride 0x10)
         //      Stack component +0x18 Count
         private const int EntityComponentListOffset = 0x10;
         private const int EntityComponentLookupOffset = 0x28;
-        private const int ComponentLookupBucketOffset = 0x28;
+        private const int ComponentNameIndexVectorOffset = 0x28;
         private const int ComponentNameIndexStride = 0x10;
         private const int StackCountOffset = 0x18;
 

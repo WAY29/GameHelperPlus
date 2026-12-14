@@ -15,38 +15,21 @@ namespace ItemCrafter
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameHelper.Utils;
     using GameOffsets.Natives;
+    using GameOffsets.Objects.Components;
     using GameOffsets.Objects.UiElement;
     using ImGuiNET;
     using Newtonsoft.Json;
 
     public sealed class ItemCrafterCore : PCore<ItemCrafterSettings>
     {
-        private const int ItemPtrHint = UiElementBaseOffset.ItemPtrOff;
-        private const int StashTabContainerOff = 0x458;
-        private const int StashesBeginOff = 0x358;
-        private const int StashesEndOff = 0x360;
-        private const int VisibleStashIndexOff = 0x370;
-        private const int StashEntryStride = 0x90;
-        private const int StashEntryInvOff = 0x80;
-        private const int BaseFlagsOffset = 0xC7;
-        private const int IdentifiedOffset = 0x90;
-        private const byte CorruptedBit = 0x01;
-        private const int ToggleableOnOffset = 0x18;
         private static readonly FieldInfo? ComponentAddressesField =
             typeof(Entity).GetField("componentAddresses", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly int[][] StashTabsPaths =
-        {
-            new[] { 2, 0, 0, 0, 1, 1 },
-            new[] { 2, 0, 0, 0, 0, 1, 1 },
-        };
-        private static readonly int[] InventoryPath = { 5, 36 };
 
         private object? handle;
         private MethodInfo? readPtr;
         private MethodInfo? readByte;
         private MethodInfo? readUi;
         private MethodInfo? readVec;
-        private MethodInfo? readI32;
 
         private bool running;
         private int stepIndex = -1;
@@ -1045,18 +1028,19 @@ namespace ItemCrafter
                 if (baseComp.Address != IntPtr.Zero && this.EnsureMem())
                 {
                     ImGui.SameLine();
-                    ImGui.Text($"(Base+0xC7={this.ReadByte(baseComp.Address + BaseFlagsOffset):X2})");
+                    ImGui.Text($"(Base+0x{BaseOffsets.FlagsOffset:X}={this.ReadByte(baseComp.Address + BaseOffsets.FlagsOffset):X2})");
                 }
             }
 
             if (mods != null && mods.Address != IntPtr.Zero && this.EnsureMem())
             {
-                var identified = this.ReadByte(mods.Address + IdentifiedOffset) != 0;
+                var identifiedFlag = this.ReadByte(mods.Address + ModsOffsets.IdentifiedOffset);
+                var identified = identifiedFlag != 0;
                 ImGui.TextColored(
                     identified ? new Vector4(0.35f, 0.9f, 0.35f, 1f) : new Vector4(1f, 0.75f, 0.2f, 1f),
                     identified ? "已鉴定" : "未鉴定");
                 ImGui.SameLine();
-                ImGui.Text($"(Mods+0x90={this.ReadByte(mods.Address + IdentifiedOffset):X2})");
+                ImGui.Text($"(Mods+0x{ModsOffsets.IdentifiedOffset:X}={identifiedFlag:X2})");
             }
 
             if (this.TryGetCompAddr(item, "Toggleable", out var toggleAddr))
@@ -1068,7 +1052,7 @@ namespace ItemCrafter
                 if (toggleAddr != IntPtr.Zero && this.EnsureMem())
                 {
                     ImGui.SameLine();
-                    ImGui.Text($"(Toggleable+0x18={this.ReadByte(toggleAddr + ToggleableOnOffset):X2})");
+                    ImGui.Text($"(Toggleable+0x{ToggleableOffsets.FlagsOffset:X}={this.ReadByte(toggleAddr + ToggleableOffsets.FlagsOffset):X2})");
                 }
             }
 
@@ -1841,7 +1825,7 @@ namespace ItemCrafter
 
             IntPtr tabs = IntPtr.Zero;
             var active = IntPtr.Zero;
-            foreach (var path in StashTabsPaths)
+            foreach (var path in ItemUiPaths.StashTabs)
             {
                 tabs = this.ResolvePath(ui.LeftPanel.Address, path);
                 if (tabs == IntPtr.Zero)
@@ -1915,7 +1899,7 @@ namespace ItemCrafter
                 return;
             }
 
-            var grid = this.ResolvePath(ui.RightPanel.Address, InventoryPath);
+            var grid = this.ResolvePath(ui.RightPanel.Address, ItemUiPaths.Inventory);
             if (grid == IntPtr.Zero)
             {
                 this.invCacheKey = IntPtr.Zero;
@@ -1969,14 +1953,14 @@ namespace ItemCrafter
 
         private int VisibleFragmentPage(IntPtr active)
         {
-            var root = this.ResolvePath(active, new[] { 0, 0, 0, 1 });
+            var root = this.ResolvePath(active, ItemUiPaths.FragmentPages);
             if (root == IntPtr.Zero)
             {
                 return -1;
             }
 
             var pages = this.ReadVec(this.ReadUi(root).ChildrensPtr);
-            if (pages.Length != 6)
+            if (pages.Length != ItemUiPaths.FragmentPageCount)
             {
                 return -1;
             }
@@ -2001,11 +1985,11 @@ namespace ItemCrafter
                 return;
             }
 
-            var waystoneRoot = this.ResolvePath(active, new[] { 0, 1 });
+            var waystoneRoot = this.ResolvePath(active, ItemUiPaths.WaystoneTiers);
             if (waystoneRoot != IntPtr.Zero)
             {
                 var kids = this.ReadVec(this.ReadUi(waystoneRoot).ChildrensPtr);
-                if (kids.Length == 16)
+                if (kids.Length == ItemUiPaths.WaystoneTierCount)
                 {
                     this.ProcessWaystoneTab(kids);
                     if (this.stashSlots.Count > 0)
@@ -2016,7 +2000,7 @@ namespace ItemCrafter
                 }
             }
 
-            var normal = this.ResolvePath(active, new[] { 0, 0 });
+            var normal = this.ResolvePath(active, ItemUiPaths.NormalGrid);
             if (this.HasSize(normal))
             {
                 this.ProcessGrid(normal, this.stashSlots);
@@ -2028,7 +2012,7 @@ namespace ItemCrafter
                 }
             }
 
-            var flat = this.ResolvePath(active, new[] { 0 });
+            var flat = this.ResolvePath(active, ItemUiPaths.FlatGrid);
             if (this.HasSize(flat))
             {
                 this.ProcessGrid(flat, this.stashSlots);
@@ -2039,11 +2023,11 @@ namespace ItemCrafter
                 }
             }
 
-            var fragmentRoot = this.ResolvePath(active, new[] { 0, 0, 0, 1 });
+            var fragmentRoot = this.ResolvePath(active, ItemUiPaths.FragmentPages);
             if (fragmentRoot != IntPtr.Zero)
             {
                 var pages = this.ReadVec(this.ReadUi(fragmentRoot).ChildrensPtr);
-                if (pages.Length == 6)
+                if (pages.Length == ItemUiPaths.FragmentPageCount)
                 {
                     this.ProcessFragmentTabletsTab(pages);
                     if (this.stashSlots.Count > 0)
@@ -2088,19 +2072,19 @@ namespace ItemCrafter
                 return false;
             }
 
-            var waystone = this.ResolvePath(tab, new[] { 0, 1 });
-            if (waystone != IntPtr.Zero && this.ReadVec(this.ReadUi(waystone).ChildrensPtr).Length == 16)
+            var waystone = this.ResolvePath(tab, ItemUiPaths.WaystoneTiers);
+            if (waystone != IntPtr.Zero && this.ReadVec(this.ReadUi(waystone).ChildrensPtr).Length == ItemUiPaths.WaystoneTierCount)
             {
                 return true;
             }
 
-            var fragment = this.ResolvePath(tab, new[] { 0, 0, 0, 1 });
-            if (fragment != IntPtr.Zero && this.ReadVec(this.ReadUi(fragment).ChildrensPtr).Length == 6)
+            var fragment = this.ResolvePath(tab, ItemUiPaths.FragmentPages);
+            if (fragment != IntPtr.Zero && this.ReadVec(this.ReadUi(fragment).ChildrensPtr).Length == ItemUiPaths.FragmentPageCount)
             {
                 return true;
             }
 
-            return this.HasSize(this.ResolvePath(tab, new[] { 0, 0 })) || this.HasSize(this.ResolvePath(tab, new[] { 0 }));
+            return this.HasSize(this.ResolvePath(tab, ItemUiPaths.NormalGrid)) || this.HasSize(this.ResolvePath(tab, ItemUiPaths.FlatGrid));
         }
 
         private bool HasSize(IntPtr el) =>
@@ -2118,7 +2102,7 @@ namespace ItemCrafter
             var inv = this.TryVisibleInventory(left);
             if (inv == IntPtr.Zero)
             {
-                inv = this.TryVisibleInventory(this.ReadPtr(left + StashTabContainerOff));
+                inv = this.TryVisibleInventory(this.ReadPtr(left + StashTabContainerOffsets.ContainerPtrOff));
             }
 
             if (inv != IntPtr.Zero)
@@ -2126,7 +2110,7 @@ namespace ItemCrafter
                 return inv;
             }
 
-            foreach (var path in StashTabsPaths)
+            foreach (var path in ItemUiPaths.StashTabs)
             {
                 var tabs = this.ResolvePath(left, path);
                 if (tabs == IntPtr.Zero)
@@ -2146,7 +2130,7 @@ namespace ItemCrafter
                     inv = this.TryVisibleInventory(cur);
                     if (inv == IntPtr.Zero)
                     {
-                        inv = this.TryVisibleInventory(this.ReadPtr(cur + StashTabContainerOff));
+                        inv = this.TryVisibleInventory(this.ReadPtr(cur + StashTabContainerOffsets.ContainerPtrOff));
                     }
 
                     if (inv != IntPtr.Zero)
@@ -2163,32 +2147,13 @@ namespace ItemCrafter
 
         private IntPtr TryVisibleInventory(IntPtr stc)
         {
-            if (stc == IntPtr.Zero)
+            if (!PluginUiElementReflection.TryReadStashTabs(stc, out var tabs, out _))
             {
                 return IntPtr.Zero;
             }
 
-            var first = this.ReadPtr(stc + StashesBeginOff);
-            var last = this.ReadPtr(stc + StashesEndOff);
-            var span = last.ToInt64() - first.ToInt64();
-            if (first == IntPtr.Zero || span <= 0 || span % StashEntryStride != 0)
-            {
-                return IntPtr.Zero;
-            }
-
-            var n = (int)(span / StashEntryStride);
-            if (n < 1 || n > 400)
-            {
-                return IntPtr.Zero;
-            }
-
-            var vis = this.ReadI32(stc + VisibleStashIndexOff);
-            if ((uint)vis >= (uint)n)
-            {
-                return IntPtr.Zero;
-            }
-
-            var inv = this.ReadPtr(first + (vis * StashEntryStride) + StashEntryInvOff);
+            var entry = tabs.StashTabs.First + (tabs.VisibleIndex * StashTabContainerOffsets.EntryStride);
+            var inv = this.ReadPtr(entry + StashTabContainerOffsets.EntryInventoryOffset);
             return inv != IntPtr.Zero && this.IsVisible(inv) ? inv : IntPtr.Zero;
         }
 
@@ -2203,7 +2168,7 @@ namespace ItemCrafter
                 }
 
                 this.stashKind = $"fragment-tablet p{i + 1}/{pages.Length}";
-                var grid = this.ResolvePath(page, new[] { 0, 0 });
+                var grid = this.ResolvePath(page, ItemUiPaths.FragmentGrid);
                 this.ProcessGrid(grid, this.stashSlots);
                 return;
             }
@@ -2469,13 +2434,13 @@ namespace ItemCrafter
             var quality = 0;
             if (this.TryGetCompAddr(item, "Quality", out var qualityAddr) && this.EnsureMem())
             {
-                quality = (int)this.ReadU32(qualityAddr + 0x18);
+                quality = (int)this.ReadU32(qualityAddr + QualityOffsets.ValueOffset);
             }
 
             var identified = true;
             if (mods != null && mods.Address != IntPtr.Zero && this.EnsureMem())
             {
-                identified = this.ReadByte(mods.Address + IdentifiedOffset) != 0;
+                identified = this.ReadByte(mods.Address + ModsOffsets.IdentifiedOffset) != 0;
             }
 
             return new Slot
@@ -2505,7 +2470,7 @@ namespace ItemCrafter
                 return false;
             }
 
-            return (this.ReadByte(baseComp.Address + BaseFlagsOffset) & CorruptedBit) != 0;
+            return (this.ReadByte(baseComp.Address + BaseOffsets.FlagsOffset) & BaseOffsets.CorruptedMask) != 0;
         }
 
         private bool TryGetCompAddr(Item item, string name, out IntPtr addr)
@@ -2523,7 +2488,7 @@ namespace ItemCrafter
         {
             return this.TryGetCompAddr(item, "Toggleable", out var addr)
                 && this.EnsureMem()
-                && (this.ReadByte(addr + ToggleableOnOffset) & 1) != 0;
+                && (this.ReadByte(addr + ToggleableOffsets.FlagsOffset) & ToggleableOffsets.EnabledMask) != 0;
         }
 
         private IntPtr ItemPtr(IntPtr el) =>
@@ -2906,25 +2871,7 @@ namespace ItemCrafter
             this.readPtr = genericRead.MakeGenericMethod(typeof(IntPtr));
             this.readByte = genericRead.MakeGenericMethod(typeof(byte));
             this.readUi = genericRead.MakeGenericMethod(typeof(UiElementBaseOffset));
-            this.readI32 = genericRead.MakeGenericMethod(typeof(int));
             return true;
-        }
-
-        private int ReadI32(IntPtr addr)
-        {
-            if (this.readI32 == null || addr == IntPtr.Zero)
-            {
-                return 0;
-            }
-
-            try
-            {
-                return this.readI32.Invoke(this.handle, new object[] { addr }) is int v ? v : 0;
-            }
-            catch
-            {
-                return 0;
-            }
         }
 
         private IntPtr ReadPtr(IntPtr addr) =>

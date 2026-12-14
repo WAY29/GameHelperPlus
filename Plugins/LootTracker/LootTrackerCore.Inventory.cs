@@ -573,15 +573,15 @@ namespace LootTracker
                 return;
             }
 
-            // EntityDetails +0x28 -> ComponentLookUpStruct; +0x28 -> ComponentsNameAndIndex (StdBucket;
-            // its Data vector holds {NamePtr@+0, Index@+8} records, stride 0x10).
+            // ComponentLookUpStruct.ComponentsNameAndIndex is a StdVector whose indices select
+            // the matching component addresses in the entity's ComponentListPtr vector.
             IntPtr lookup = this.ReadPtr(detailsPtr + EntityComponentLookupOffset);
             if (lookup == IntPtr.Zero)
             {
                 return;
             }
 
-            if (!this.TryReadStdVector(lookup + ComponentLookupBucketOffset, out var niFirst, out var niLast))
+            if (!this.TryReadStdVector(lookup + ComponentNameIndexVectorOffset, out var niFirst, out var niLast))
             {
                 return;
             }

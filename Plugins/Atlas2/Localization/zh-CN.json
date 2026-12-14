@@ -1,0 +1,13 @@
+{
+  "atlas.hideouts": "玩家藏身处",
+  "atlas.show_hideout_window": "显示藏身处奖励窗口",
+  "atlas.show_hideout_window_hint": "按奖励分组列出已加载的玩家藏身处。点击藏身处可显示从最近的可进入地图出发的路线。",
+  "atlas.show_hideout_labels": "在藏身处上方显示奖励",
+  "atlas.hideout_title": "藏身处奖励",
+  "atlas.hideout_filter": "按奖励或玩家名筛选…",
+  "atlas.hideout_clear_route": "清除路线",
+  "atlas.hideout_count": "已加载区域内的玩家藏身处：{0} 个",
+  "atlas.hideout_col_reward": "奖励",
+  "atlas.hideout_col_count": "藏身处数量",
+  "atlas.hideout_col_away": "相距地图数"
+}

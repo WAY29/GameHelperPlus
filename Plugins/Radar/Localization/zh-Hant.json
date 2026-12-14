@@ -37,6 +37,8 @@
   "icons.special_objects": "特殊對象圖標",
   "icons.strongboxes": "保險箱",
   "icons.strongboxes.help": "按實體路徑匹配的特定保險箱圖標。",
+  "icons.supplies": "補給箱",
+  "icons.supplies.help": "顯示未開啟的補給箱和前往補給箱的路線。",
   "icons.temple": "神廟圖標",
   "icons.temple.help": "穿越傳送門裝置（Vaal Ruins）圖標。",
   "poi.add_all_areas": "添加到所有區域",

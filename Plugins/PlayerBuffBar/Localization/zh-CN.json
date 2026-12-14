@@ -55,6 +55,7 @@
   "settings.show_position_dummy": "显示定位占位（拖动后关闭）",
   "settings.show_rage": "显示怒火",
   "settings.show_stacks": "显示层数",
+  "settings.show_totems": "显示图腾数量",
   "settings.watchlist_help": "每行一个增益 id 片段。不要用于球/怒火。示例：puppet_master、refutation、archon_undeath。",
   "status.cached_icons": "已缓存图标：{0}",
   "status.dump_failed_buffs": "导出失败：无法读取玩家增益。",

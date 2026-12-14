@@ -78,7 +78,7 @@ namespace RunecraftHelper
         // (English) fails on non-English clients. We translate the localized name → the item's
         // language-independent BaseItemType.Id via the game's own MAIN BaseItemTypes table, whose Name
         // column is merged to the active-language strings at runtime:
-        //   BaseItemType row (stride 0x168):
+        //   BaseItemType row (stride 0x16D):
         //     +0x00 → meta-path "Metadata/Items/.../<Id>" (Id last segment is the canonical key
         //             — its trailing digit, when present, encodes the currency tier:
         //             Regal=CurrencyUpgradeMagicToRare, Greater=…2, Perfect=…3).
@@ -93,14 +93,14 @@ namespace RunecraftHelper
         // in-module vtable at +0x00, path string at +0x08, {begin,end} rows-vector pointer at +0x28.
         private const int TableRowsVectorOffset = 0x28;    // table object → ptr to {begin,end} rows vector
         private const int DatPathOffset = 0x08;            // dat-file handle/table object → path string ptr
-        private const int BaseItemTypeStride = 0x168;
+        private const int BaseItemTypeStride = 0x16D;
         private const int BaseItemTypeIdOffset = 0x00;     // → meta-path "Metadata/Items/.../<Id>"
         private const int BaseItemTypeNameOffset = 0x20;   // → localized display-name buffer
         private const int BaseItemTypeArtOffset = 0x78;    // → sub-object; +0x08 → ".dds" art path
         private const int ArtSubPathOffset = 0x08;         //   art path = poe.ninja image-id
 
-        // Combinations-panel row → Expedition2Recipes_Row. 0.5.5 live: 0x528 (was 0x540, same -0x18 as ItemPtr).
-        private const int RecipeRowBackPtrOffset = UiElementBaseOffset.ItemPtrOff + 0x48;
+        // The combinations row's recipe pointer moved independently of the inventory slot ItemPtr in 1.0.
+        private const int RecipeRowBackPtrOffset = 0x530;
         // Expedition2Recipes_Row → reward BaseItemType* (null = "random currency" / no fixed item).
         private const int RecipeRewardItemOffset = 0x2c;
         // Expedition2Recipes_Row → level band (i32 MinLevelReq / i32 MaxLevelReq).

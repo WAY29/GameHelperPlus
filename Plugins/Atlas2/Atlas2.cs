@@ -74,7 +74,6 @@
         private struct NodeData
         {
             public int Index;
-            public IntPtr Address;
             public StdTuple2D<int> GridPosition;
             public List<StdTuple2D<int>> ConnectedGridPositions;
             public string InternalId;       // internal map id (e.g. "MapUniqueReactor_04"), locale-independent
@@ -90,7 +89,6 @@
             public string Type;             // "normal" or "unique"
             public List<string> Tags;       // e.g. "lineage", "arbiter"
             public bool Drawable;
-            public bool RitualSpecial;
         }
         private readonly List<NodeData> nodeCache = new();
         private int cacheFrameCounter = int.MaxValue;   // force refresh on first frame
@@ -270,6 +268,11 @@
                 ImGui.TreePop();
             }
 
+            ImGui.SeparatorText(L("atlas.hideouts", "Player hideouts"));
+            ImGui.Checkbox(Loc.Label("atlas.show_hideout_window", "Show hideout rewards window", "Atlas2HideoutWindow"), ref Settings.ShowHideoutRewardsWindow);
+            ImGuiHelper.ToolTip(L("atlas.show_hideout_window_hint", "Groups loaded player hideouts by reward. Select a hideout to draw a route from the nearest accessible map."));
+            ImGui.Checkbox(Loc.Label("atlas.show_hideout_labels", "Show reward labels on hideouts", "Atlas2HideoutLabels"), ref Settings.ShowHideoutRewardLabels);
+
             if (ImGui.TreeNode("Ritual Atlas Line"))
             {
                 ImGui.Checkbox("Predict Ritual mods", ref Settings.ShowRitualPrediction);
@@ -381,7 +384,7 @@
                 return;
 
             var player = Core.States.InGameStateObject.CurrentAreaInstance.Player;
-            if (!player.TryGetComponent<Render>(out _))
+            if (!player.TryGetComponent<Render>(out var playerRender))
                 return;
 
             var drawList = ImGui.GetBackgroundDrawList();
@@ -395,7 +398,7 @@
             // instead of opening a separate process handle just to walk UiElement ChildrensPtr.
             var atlasCount = atlasUi.TotalChildrens;
 
-            if (atlasCount <= 0 || atlasCount > 10000)
+            if (atlasCount <= 0 || atlasCount > 30000)
                 return;
 
             if (++cacheFrameCounter >= CacheRefreshFrames || cachedAtlasCount != atlasCount || nodeCache.Count == 0)
@@ -762,7 +765,18 @@
                 if (ritualLineMode && Settings.ShowRitualPlanner)
                     DrawPlannerOverlay(drawList, ImGui.GetIO().DisplaySize * 0.5f, uiScale);
 
+                if (hideouts.Count > 0)
+                {
+                    if (Settings.ShowHideoutRewardLabels)
+                        DrawHideoutLabels(drawList, atlasUi, allCenters, panelRect, uiScale);
+                    if (Settings.ShowHideoutRewardsWindow && selectedHideout.HasValue)
+                        DrawHideoutRoute(drawList, shiftedCenters, screenBounds, uiScale,
+                            Core.States.InGameStateObject.CurrentWorldInstance.WorldToScreen(playerRender.WorldPosition));
+                }
+
                 drawList.ChannelsMerge();
+                if (Settings.ShowHideoutRewardsWindow)
+                    DrawHideoutWindow();
                 if (ritualLineMode && Settings.ShowRitualPlanner)
                     DrawPlannerWindow();
             }
@@ -774,19 +788,26 @@
         private void RefreshNodeCache(UiElementBase atlasUi, int atlasCount)
         {
             nodeCache.Clear();
+            hideouts.Clear();
             foreach (var map in Core.States.InGameStateObject.GameUi.AtlasMaps)
             {
                 if (map.Index < 0 || map.Index >= atlasCount)
                     continue;
 
+                if (map.PlayerHideout is { } hideout)
+                    hideouts.Add(new HideoutEntry(map.Index, map.GridPosition, hideout));
+
+                var mapName = NormalizeName(AreaLocalization.DisplayName(map.MapId, map.DisplayName, Settings.MapNameLanguage));
+                if (string.IsNullOrWhiteSpace(mapName) && map.ConnectedGridPositions.Count > 0)
+                    mapName = $"Unknown Map [{map.Index}]";
+
                 nodeCache.Add(new NodeData
                 {
                     Index = map.Index,
-                    Address = map.Address,
                     GridPosition = map.GridPosition,
                     ConnectedGridPositions = map.ConnectedGridPositions.ToList(),
                     InternalId = map.MapId,
-                    MapName = NormalizeName(AreaLocalization.DisplayName(map.MapId, map.DisplayName, Settings.MapNameLanguage)),
+                    MapName = mapName,
                     NameAliases = AreaLocalization.Aliases(map.MapId, map.DisplayName).Select(NormalizeName).ToList(),
                     BiomeId = map.BiomeId,
                     State = ToAtlasNodeState(map.State),
@@ -804,8 +825,7 @@
                         .Where(icon => !string.IsNullOrWhiteSpace(icon)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                     Type = map.Type ?? "normal",
                     Tags = map.Tags.ToList(),
-                    Drawable = !string.IsNullOrWhiteSpace(map.DisplayName),
-                    RitualSpecial = IsRitualSpecialNode(map.Address),
+                    Drawable = !string.IsNullOrWhiteSpace(mapName),
                 });
             }
             cachedAtlasCount = atlasCount;
@@ -825,6 +845,8 @@
                     cachedAccessible.Add(nd.GridPosition);
             }
             cachedBfsTree = MultiSourceBfs(cachedRouteGraph, cachedAccessible, new HashSet<StdTuple2D<int>>(), routingExcluded);
+            foreach (var hideout in hideouts)
+                hideout.Path = PathFromAccessible(hideout.Grid, cachedBfsTree, cachedAccessible);
         }
 
         private static AtlasNodeState ToAtlasNodeState(AtlasMapNodeState state)
@@ -993,28 +1015,11 @@
 
         private static bool RitualLineBlocked(in NodeData nd) =>
             nd.State == AtlasNodeState.CompletedBase
-            || nd.RitualSpecial
             || string.Equals(nd.Type, "unique", StringComparison.OrdinalIgnoreCase)
             || nd.Tags.Contains("tower", StringComparer.OrdinalIgnoreCase)
             || nd.Tags.Contains("hideout", StringComparer.OrdinalIgnoreCase);
 
         private static bool CanStartRitualLine(in NodeData nd) => !RitualLineBlocked(nd);
-
-        // 0.5.5: node grid 0x320→0x310 (-0x10). Dat-row ptr sat 0x10 before grid, so 0x300→0x2F0.
-        private const int NodeDatRowPtrOffset = 0x2F0;
-        private const int DatRowSpecialCategoryOffset = 0x7C;
-
-        private static bool IsRitualSpecialNode(IntPtr address)
-        {
-            // yokkenUA: node dat-row +0x7C category id. 0 = normal; nonzero = unique/tower/
-            // hideout/citadel/boss. The game's reach check refuses any nonzero category.
-            if (address == IntPtr.Zero)
-                return false;
-            var row = Read<IntPtr>(address + NodeDatRowPtrOffset);
-            if (row == IntPtr.Zero)
-                return false;
-            return Read<int>(row + DatRowSpecialCategoryOffset) != 0;
-        }
 
         private void DrawUnchartedLeylines(ImDrawListPtr drawList, UiElementBase atlasUi, RectangleF panelRect,
             float uiScale, Vector2 mouse, IReadOnlyDictionary<StdTuple2D<int>, Vector2> centers)
@@ -1210,8 +1215,10 @@
             }
             public void Dispose()
             {
-                ImGui.PopFont();
+                // PopFont rebinds the previous font and recomputes its size from Scale. Restore
+                // the shared font first so this scope cannot resize later GameHelper windows.
                 _font.Scale = _prevScale;
+                ImGui.PopFont();
             }
         }
 

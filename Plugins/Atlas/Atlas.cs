@@ -1,9 +1,11 @@
-namespace Atlas
+﻿namespace Atlas
 {
     using GameHelper;
     using GameHelper.Localization;
     using GameHelper.Plugin;
+    using GameHelper.RemoteEnums;
     using GameHelper.RemoteObjects.Components;
+    using GameHelper.RemoteObjects.UiElement;
     using GameHelper.Utils;
     using GameOffsets.Natives;
     using GameOffsets.Objects.UiElement;
@@ -23,7 +25,7 @@ namespace Atlas
     using System.Runtime.InteropServices;
     using System.Text;
 
-    public sealed class Atlas : PCore<AtlasSettings>
+    public sealed partial class Atlas : PCore<AtlasSettings>
     {
         private const uint SearchLineColor = 0xFFFFFFFF;   // white  — routes to search hits
         private const uint UniqueLineColor = 0xFFFF00FF;   // magenta — routes to unique maps
@@ -39,8 +41,11 @@ namespace Atlas
 
         // Atlas connection (edge) list — a flat StdVector on the atlas-panel UiElement. Each entry
         // is {int unknown; grid Source; grid Target}; Source/Target are grid coords matched against
-        // each node's grid (0.5.5: node+0x310, was 0x320).
-        private const int AtlasConnectionsVectorOffset = 0x590;
+        // each node's grid (0.5.5: node+0x310, was 0x320 -- see the core reader for the proof).
+        // NOTE: this plugin takes GridPosition from GameHelper's AtlasMapNode, so the core fix covers it.
+        // 0.5.5: 0x5A8 -> 0x590 (the panel took a plain -0x18; see the core's ImportantUiElements for
+        // the evidence, including why 0x578 is the ritual candidate table and not this).
+        private const int AtlasConnectionsVectorOffset = 0x5E8; // 1.0: 0x590 -> 0x5E8
 
         // fp of the "you are here" marker child (shares the node-list container fp, not the
         // map-node fp 0x542EF3). Used to locate the player's current atlas node by screen position.
@@ -60,9 +65,18 @@ namespace Atlas
         // the hidden nodes of that chunk are already materialized client-side with their map
         // assigned — so the reveal set is known in advance. Verified live 0.5.4BHF3 (2026-07);
         // see obsidian poe2/Atlas.md §"Sea / ships".
-        private const int RegionButtonRowPtrOffset = 0x320;   // ptr → EndgameRegionActionButtons row
-        private const int RegionButtonGridOffset = 0x330;     // int32 x, int32 y (button grid coords)
-        private const int RegionButtonRowIndexOffset = 0x338; // int32 row index; 2 = Ocean/ship
+        // 0.5.5: all three moved -0x18 (the region button is a UiElement, and UiElementBase lost 0x18
+        // this patch). With the stale values nothing matched the Ocean row check, shipCache stayed
+        // empty, and both ship features silently did nothing -- no ship icons in fog and no reveal
+        // lines on hover. Verified on live tower buttons (the same widget class, easier to find than a
+        // ship): +0x308 holds an odd-aligned pointer shared by every tower (a packed dat row), +0x318
+        // holds plausible atlas grid pairs like (-24,33) and (31,24), and +0x320 reads 3 -- which is
+        // Tower's row in EndgameRegionActionButtons (0=Breach, 1=Forest, 2=Ocean, 3=Tower, unchanged
+        // in the 0.5.5 dump). Map nodes still read 0 at both +0x320 and +0x308, so the discriminator
+        // below keeps separating them.
+        private const int RegionButtonRowPtrOffset = 0x310;   // 1.0: ptr → EndgameQuickActionButtons row (table renamed)
+        private const int RegionButtonGridOffset = 0x320;     // 1.0     // int32 x, int32 y (button grid coords)
+        private const int RegionButtonRowIndexOffset = 0x308; // 1.0: int32 row index (raw, stored first); Ocean row id UNVERIFIED in the new table
         private const int RegionButtonOceanRow = 2;
         // icons\UnchartedShip.png — the ship graphic drawn on fog ships. Game asset:
         // Art/2DArt/UIImages/InGame/MapQuickUseButton/QuickUseItemIconLogbook (the dat row's
@@ -74,21 +88,28 @@ namespace Atlas
         // attaches a text child at +0x3B8 whose label already holds the LOCALIZED Rite-mod lines
         // (rolled client-side, translated via stat_descriptions.csd). We just read that text.
         // See obsidian poe2/Ritual.md; Ghidra AtlasPanel_ritualLineToggleNode / FUN_140b18010.
+        // The flag WORD moved 0x180 -> 0x168 on 0.5.5. This constant is only a bit MASK, so it is
+        // unaffected; the three places that read the word raw use NodeFlagsOffset (see below).
         private const uint RitualLineFlagMask = 0x100000u;  // node widget +0x168 (was 0x180) bit 20 = "on the ritual line"
-        private const int RitualModsChildOffset = 0x3A0;    // ptr → text child carrying the Rite-mod lines
-        private const int TextElementTextOffset = UiElementBaseOffset.DisplayTextOff;
-        // Ritual-line state on the atlas panel. 0.5.5: all -0x18.
-        private const int PanelLineModeOffset = 0x61F;      // u8 bool: ritual line mode (page mode 6) active
-        private const int PanelLineIdOffset = 0x624;        // u32 line id/seed word (TinyMT input word 0)
-        private const int PanelPendingVecOffset = 0x630;    // std::vector<(i32,i32)> candidate grids
-        private const int PanelCommittedVecOffset = 0x648;  // std::vector<(i32,i32)> committed line grids
+        private const int RitualModsChildOffset = AtlasNodeOffsets.RitualModsChildOffset;
+        // Ritual-line state on the atlas panel (== the node-list container, verified live 0.5.4):
+        // 0.5.5: all -0x18. The panel's shift is established by TWO independently identified vectors
+        // (connections 0x5A8 -> 0x590 and the candidate table 0x590 -> 0x578), so carrying the rest of
+        // the panel's fields by the same delta rests on measured evidence rather than a guess -- but
+        // these four only populate in ritual line mode and have NOT been observed live yet.
+        private const int PanelLineModeOffset = 0x677;      // 1.0: +0x58      // u8 bool: ritual line mode (page mode 6) active
+        private const int PanelLineIdOffset = 0x680;        // 1.0: 0x628 -> 0x680.        // u32 line id/seed word (TinyMT input word 0). 2026-11-07 patch: 0x624 -> 0x628 -- live value 0xB9206B28 == lineId in the 0.5.5 roll log
+        private const int PanelPendingVecOffset = 0x688;    // 1.0    // std::vector<(i32,i32)> candidate grids
+        private const int PanelCommittedVecOffset = 0x6A0;  // 1.0  // std::vector<(i32,i32)> committed line grids
         // Precomputed next-candidate table (AtlasPanel_ritualLineNextCandidates does a binary search
         // here): std::vector begin@+0x590 / end@+0x598, entry stride 0x44 = 17 int32:
         //   [0]=nodeX [1]=nodeY, then 5 candidates × (x,y,extra) = ints [2..16]. Sorted by x<<16|y.
         // The roll's candIdx = the clicked node's rank among these 5 (minus (0,0) / already-committed)
         // sorted lexicographically by (x,y). See obsidian poe2/Ritual.md.
-        private const int PanelCandTableBeginOffset = 0x578;
-        private const int PanelCandTableEndOffset = 0x580;
+        // 0.5.5: 0x590/0x598 -> 0x578/0x580. Identified by content: real entries in this vector sit
+        // 17 int32 (0x44) apart, which is what distinguishes it from the edge vector now at 0x590.
+        private const int PanelCandTableBeginOffset = 0x5D0; // 1.0: 0x578 -> 0x5D0 (stride 0x44 unchanged)
+        private const int PanelCandTableEndOffset = 0x5D8;
         private const int CandTableEntryStride = 0x44;   // bytes; 17 int32
         private const int CandTableMaxCandidates = 5;
         // Node widget +0x300 → per-map dat-row ptr; row +0x7C = special-map category id
@@ -96,7 +117,7 @@ namespace Atlas
         // live over the whole atlas, re-tools/ritual/reachcheck_audit.py). The game's reach
         // check (ritualLineReachCheck 140b775f0) refuses ANY nonzero category, so this — not a
         // maps.json type/tag guess — is the authoritative "line can't pass here" discriminator.
-        private const int NodeDatRowPtrOffset = 0x300;
+        private const int NodeDatRowPtrOffset = AtlasNodeOffsets.DataOffset + AtlasNodeDataOffsets.MapDataOffset;
         private const int DatRowSpecialCategoryOffset = 0x7C;
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -199,6 +220,22 @@ namespace Atlas
         // icons\<basename>.png file is absent (negative-cached so we don't stat it every frame).
         private static readonly Dictionary<string, (IntPtr Ptr, int W, int H)> IconCache = new();
 
+        // Expedition map-modifier catalog (json/expeditionmods.json, generated by
+        // gen_expeditionmods.py from the Mods.dat Domain=6 / GenerationType=23 pool). Two views of
+        // the same table: by the id a node carries, and by the stable internal stat name the
+        // settings file stores. Stat ids drift every patch — the NAME is the durable key, which is
+        // why route entries are saved as "stat:<internal name>" and only this json is regenerated.
+        private static readonly Dictionary<uint, ExpeditionModEntry> ExpeditionModsById = new();
+        private static readonly Dictionary<string, ExpeditionModEntry> ExpeditionModsByStat =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        private sealed class ExpeditionModEntry
+        {
+            public string Stat { get; set; }   // internal stat name, e.g. "map_expedition_explosives_+%"
+            public string Name { get; set; }   // short English label for the settings row
+            public uint Id;                    // Stats.dat row + 1 — what the node's mod vector holds
+        }
+
         private sealed class MapContentEntry
         {
             public string Name { get; set; }
@@ -235,7 +272,8 @@ namespace Atlas
             public AtlasNodeState State;
             public List<string> RawContents;
             public int ContentCount;        // number of content markers (node[0][0] children); reliable for all nodes
-            public uint[] ContentTokens;    // raw per-node content tokens (StdVector<u32> @ element+0x350); see re-findings §2.10
+            public uint[] ContentTokens;    // stat ids of the node's mod vector (@ element+0x350); see re-findings §2.10
+            public (uint Stat, int Value)[] ModStats;  // the same vector decoded: rolled map modifiers (GetNodeModStats)
             public uint[] BadgeContentIds;  // class-2 badge content ids (badge+0x188); see re-findings §2.10.3
             public string[] ContentNames;   // resolved + filtered + de-duped display names (precomputed in cache, not per-frame)
             public StdTuple2D<int> GridPosition;
@@ -288,9 +326,10 @@ namespace Atlas
             LoadBiomeMap();
             LoadContentMap();
             LoadMapContent();
+            LoadExpeditionMods();
             LoadMaps();
             LoadMapRatings();
-            EnsureBuiltInContentGroup();
+            EnsureBuiltInContentGroups();
 
             if (Settings.UniversalFont)
                 UniversalFont.Apply(DllDirectory);
@@ -473,6 +512,11 @@ namespace Atlas
                     ImGui.SliderFloat(this.L("atlas.search_route_range", "Search route range"), ref Settings.DrawSearchInRange, 1.0f, 10.0f);
                     ImGui.TreePop();
                 }
+
+                ImGui.SeparatorText(this.L("atlas.hideouts", "Player hideouts"));
+                ImGui.Checkbox(this.L("atlas.show_hideout_window", "Show hideout rewards window"), ref Settings.ShowHideoutRewardsWindow);
+                ImGuiHelper.ToolTip(this.L("atlas.show_hideout_window_hint", "Lists other players' hideouts on the loaded atlas area grouped by reward, with distance in maps. Click a hideout to draw a route to it. Only hideouts the client has streamed in are known."));
+                ImGui.Checkbox(this.L("atlas.show_hideout_labels", "Show reward labels on hideouts"), ref Settings.ShowHideoutRewardLabels);
 
                 ImGui.SeparatorText(this.L("atlas.debug", "Debug"));
                 ImGui.Checkbox(this.L("atlas.show_node_index", "Show Node Index (debug/RE)"), ref Settings.ShowNodeIndex);
@@ -846,6 +890,33 @@ namespace Atlas
         private void DrawMapContentSettings()
         {
             {
+                // Section-wide, above the group editor: the off-screen pointer serves EVERY group in
+                // Target farming, so it can't live inside one of them.
+                bool pointer = Settings.ShowOffscreenContentPointer;
+                if (ImGui.Checkbox(this.L("atlas.offscreen_pointer", "Off-screen content pointer"), ref pointer))
+                    Settings.ShowOffscreenContentPointer = pointer;
+                ImGuiHelper.ToolTip(this.L("atlas.offscreen_pointer_hint",
+                    "While a map that an enabled entry below routes to is off-screen, pin a pointer to the screen " +
+                    "edge in its direction, labelled \"[hops] target\". Scroll that way and once the map is on " +
+                    "screen the pointer settles under its name without the hop count — skipped for entries that " +
+                    "route to a named map, where the map's own name is already the label. Only the nearest map per " +
+                    "target and screen edge gets a pointer.\n\n" +
+                    "A pointer needs a real route: a map with no path from your accessible maps, or one farther " +
+                    "than the entry's hop limit, gets none. Needs \"Route lines through nodes\"."));
+
+                if (Settings.ShowOffscreenContentPointer)
+                {
+                    ImGui.SetNextItemWidth(180);
+                    float pointerRange = Settings.OffscreenPointerRange;
+                    if (ImGui.SliderFloat(this.L("atlas.offscreen_range", "Off-screen range (screens)"), ref pointerRange, 0f, 10f, "%.1f"))
+                        Settings.OffscreenPointerRange = MathF.Max(0f, pointerRange);
+                    ImGuiHelper.ToolTip(this.L("atlas.offscreen_range_hint",
+                        "How far outside the view a pointer may reach, in screens (0 = no limit). The hop count " +
+                        "can't do this job: hops are counted from your accessible maps, which are scattered over " +
+                        "the whole atlas, so a map on the far side of the world reads as 0-3 hops just like the " +
+                        "one next door — its pointer would send you scrolling forever."));
+                }
+
                 ImGui.InputTextWithHint("##ContentGroupName", this.L("atlas.hint_group_name", "group name"), ref Settings.ContentGroupNameInput, 256);
                 ImGui.SameLine();
                 if (ImGui.Button(this.L("atlas.add_content_group", "Add content group")))
@@ -861,9 +932,11 @@ namespace Atlas
                 {
                     var grp = Settings.ContentGroups[gi];
                     string title = grp.Locked ? $"{grp.Name} {this.L("atlas.builtin_suffix", "(built-in)")}##ContentGroup{gi}" : $"{grp.Name}##ContentGroup{gi}";
-                    // The built-in group stays expanded while it's the only group; once other groups
-                    // exist it collapses by default but the user can still toggle it freely.
-                    if (grp.Locked && Settings.ContentGroups.Count == 1)
+                    // Map Targets stays expanded while the user has no groups of their own; once they
+                    // add one it collapses by default but stays freely toggleable. The Expedition-mods
+                    // preset is never force-opened — its rows would bury the rest of the settings.
+                    if (grp.Locked && string.Equals(grp.Key, BuiltInGroupKey, StringComparison.Ordinal)
+                        && !Settings.ContentGroups.Exists(g => !g.Locked))
                         ImGui.SetNextItemOpen(true, ImGuiCond.Always);
                     if (!ImGui.TreeNode(title))
                         continue;
@@ -987,8 +1060,21 @@ namespace Atlas
                             ImGui.SameLine();
                         }
                         ImGui.TextUnformatted(ContentEntryDisplayName(entry));
-                        if (LocalizedDesc(entry.ContentName) is { Length: > 0 } d)
+                        if (entry.Match is { Length: > 0 } m
+                            && m.StartsWith(StatMatchPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Map-modifier entry: show the internal stat it matches, plus the caveat
+                            // that a map only exposes its modifiers once the client knows them.
+                            ImGuiHelper.ToolTip(m[StatMatchPrefix.Length..] + "\n\n"
+                                + this.L("atlas.expmod_entry_hint",
+                                    "Routes to the nearest map that ROLLED this Expedition modifier. "
+                                    + "A map's modifiers are only known once its chunk is revealed — "
+                                    + "maps still under fog carry no modifier data at all."));
+                        }
+                        else if (LocalizedDesc(entry.ContentName) is { Length: > 0 } d)
+                        {
                             ImGuiHelper.ToolTip(d);
+                        }
 
                         // Built-in entries can't be removed (fixed content list).
                         if (!grp.Locked)
@@ -1045,7 +1131,7 @@ namespace Atlas
             // (panel+0x5A8); the 0.4.x inline vectors at +0x510/+0x528 no longer apply.
             var atlasCount = atlasUi.Length;
 
-            if (atlasCount <= 0 || atlasCount > 10000)
+            if (atlasCount <= 0 || atlasCount > 30000)
                 return;
 
             // Reset the per-frame parent-read memo.
@@ -1083,7 +1169,7 @@ namespace Atlas
                 || Settings.DrawLinesToUniqueMaps || Settings.PathToLineageMaps || Settings.PathToArbiterMaps
                 || Settings.ShowAtlasGraph || Settings.ShowUnchartedLeylines || Settings.ShowShipsInFog
                 || Settings.ShowRitualPrediction || Settings.LogRitualRolls
-                || wantPlanner;
+                || wantPlanner || this.HideoutFeatureOn;
             if (!needNodeData)
             {
                 // cacheFrameCounter is left past the threshold (not incremented) so a re-enable
@@ -1097,6 +1183,7 @@ namespace Atlas
             if (++cacheFrameCounter >= CacheRefreshFrames || cachedAtlasCount != atlasCount || nodeCache.Count == 0)
             {
                 this.RefreshNodeCache(atlasUi, atlasCount);
+                this.RefreshHideoutCache(atlasPanelAddr);
                 cacheFrameCounter = 0;
             }
 
@@ -1158,7 +1245,8 @@ namespace Atlas
 
                 bool wantRoute = Settings.RouteLinesThroughNodes &&
                     (doSearch || wantContentRoute || Settings.DrawLinesToUniqueMaps
-                     || Settings.PathToLineageMaps || Settings.PathToArbiterMaps);
+                     || Settings.PathToLineageMaps || Settings.PathToArbiterMaps
+                     || (Settings.ShowHideoutRewardsWindow && hideoutSelected.HasValue));
                 if (wantRoute)
                 {
                     routeCenters = new Dictionary<StdTuple2D<int>, Vector2>(nodeCache.Count);
@@ -1285,6 +1373,9 @@ namespace Atlas
                         routeGraph ?? BuildConnectionGraph(atlasPanelAddr));
 
                 var pendingRoutes = new List<(List<StdTuple2D<int>> path, uint color, float thickness)>();
+                // Off-screen Target-farming targets collected during the node pass, drawn as edge
+                // pointers after it (see DrawOffscreenPointers). Empty while the toggle is off.
+                var offscreenPointers = new List<(Vector2 Target, int Hops, string Label, Vector4 Color)>();
 
                 this.ritualHoverGrid = null;
                 foreach (var nd in nodeCache)
@@ -1378,11 +1469,25 @@ namespace Atlas
                     bool shouldDrawSearch = Settings.DrawLinesSearchQuery && doSearch
                         && searchList.Any(searchTerm => mapName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase))
                         && boundsSearch.Contains(new PointF(drawPosition.X, drawPosition.Y));
+                    // Off-screen pointer state for this node. Declared out here because both consumers
+                    // (the edge pointer and the under-name chip) sit past the route block.
+                    //   pointerRoute — this node is the target of an enabled Target-farming entry;
+                    //   pointerChip  — the under-name chip would ADD something. It wouldn't for an
+                    //                  entry that routes to a named map ("id:"/"name:"), where the
+                    //                  chip would just repeat the map name already drawn above it.
+                    bool pointerRoute = false;
+                    bool pointerChip = false;
+                    int pointerHops = -1;
                     if (shouldDrawSearch || targetContent || targetUnique || targetLineage || targetArbiter)
                     {
                         // Content routes carry their own colour/thickness/hop-limit; search takes
                         // precedence over a content match on the same node.
                         bool contentRoute = targetContent && !shouldDrawSearch;
+                        pointerRoute = contentRoute && Settings.ShowOffscreenContentPointer;
+                        pointerChip = pointerRoute
+                            && !(contentEntry.Match is { Length: > 0 } cm
+                                 && (cm.StartsWith("id:", StringComparison.OrdinalIgnoreCase)
+                                     || cm.StartsWith("name:", StringComparison.OrdinalIgnoreCase)));
                         uint lineColor = shouldDrawSearch ? SearchLineColor
                             : contentRoute ? ImGuiHelper.Color(contentEntry.LineColor)
                             : targetUnique ? UniqueLineColor
@@ -1411,6 +1516,7 @@ namespace Atlas
                             {
                                 pendingRoutes.Add((path, lineColor, thickness));
                                 int hops = path.Count - 1;
+                                pointerHops = hops;   // the "[N]" the off-screen pointer shows
 
                                 // Green dot on the accessible entry node (where you start running).
                                 if (routeCenters.TryGetValue(path[0], out var startC))
@@ -1454,8 +1560,24 @@ namespace Atlas
                         }
                     }
 
+                    // A pointer is only as good as the route behind it: pointerHops stays -1 when the
+                    // route pass found no path at all (the map's region isn't connected to the
+                    // accessible frontier — e.g. it sits across the fog) or when the entry's hop limit
+                    // suppressed it. Both used to keep their marker, just without the "[N]", which is
+                    // how markers ended up pointing at unreachable maps deep in the fog and at sea maps
+                    // from the other side of the atlas while standing on land. No route → no pointer.
+                    pointerRoute &= pointerHops >= 0;
+                    pointerChip &= pointerRoute;
+
                     if (!screenBounds.IntersectsWith(new RectangleF(bgPos.X, bgPos.Y, bgSize.X, bgSize.Y)))
+                    {
+                        // The map is off-screen: its label is culled, but an enabled Target-farming
+                        // entry still gets a pointer pinned to the screen edge in its direction, so the
+                        // target can be found by scrolling towards it instead of sweeping the atlas.
+                        if (pointerRoute)
+                            offscreenPointers.Add((nodeCenter, pointerHops, ContentEntryDisplayName(contentEntry), contentEntry.LineColor));
                         continue;
+                    }
 
                     // Match group entries against the displayed name in the selected language: type the
                     // name in the language you've selected and it highlights.
@@ -1489,6 +1611,12 @@ namespace Atlas
 
                     drawList.AddRectFilled(bgPos, bgPos + bgSize, ImGuiHelper.Color(backgroundColor), rounding);
                     drawList.AddText(drawPosition, ImGuiHelper.Color(fontColor), mapName);
+
+                    // The map is on screen, so the pointer that led here settles UNDER its name and
+                    // drops the hop count — same pill, same colour as the edge pointer it came from.
+                    if (pointerChip)
+                        DrawPill(drawList, ContentEntryDisplayName(contentEntry), rectCenter.X,
+                            bgPos.Y + bgSize.Y + 2f * uiScale, OffscreenPointerBackground, contentEntry.LineColor, uiScale);
 
                     // DEBUG/RE: node child-index badge, sitting to the LEFT of the name and vertically
                     // centered against it, so a node called out by number is easy to find on-screen.
@@ -1570,6 +1698,12 @@ namespace Atlas
                         DrawContentDots(drawList, nd.ContentCount, labelCenterX, ref nextRowTopY, rowGap, uiScale);
                 }
 
+                // Player-hideout rewards: route to the hideout picked in the window + reward labels.
+                if (routeReady)
+                    this.AddHideoutRoute(pendingRoutes, accessibleCameFrom, accessibleSet, drawList, playerLocation, uiScale);
+                if (!ritualShowAll)
+                    this.DrawHideoutLabels(drawList, in panelRect, uiScale);
+
                 // ── Deferred route drawing — interleave chevrons per shared edge ──────────
                 // Build, per atlas edge, the ordered list of routes that traverse it; each route
                 // then draws its chevrons at a distinct phase slot (local index / count) on that
@@ -1596,6 +1730,14 @@ namespace Atlas
                         var (p, col, th) = pendingRoutes[ri];
                         DrawNodePath(drawList, p, routeCenters, col, th, uiScale, Settings.RouteArrowSpacing, ri, edgeRoutes);
                     }
+                }
+
+                // Off-screen content pointers, after the routes so the pills sit on top of the lines
+                // that run under them.
+                if (offscreenPointers.Count > 0)
+                {
+                    drawList.ChannelsSetCurrent(ChannelLabels);
+                    DrawOffscreenPointers(drawList, offscreenPointers, uiScale, Settings.OffscreenPointerRange);
                 }
 
                 // Selected "Head of the King Rewards" chains: ray to each chain's start + highlighted
@@ -1635,6 +1777,8 @@ namespace Atlas
             // normal-sized regardless of the overlay label scale.
             if (wantPlanner)
                 this.DrawPlannerWindow();
+
+            this.DrawHideoutWindow();
         }
 
         // Rebuild the per-node static-data cache (map id / biome / state / content names). This is
@@ -1706,7 +1850,8 @@ namespace Atlas
                 var nodeUi = Read<UiElement>(addr);
                 var internalId = NormalizeName(node.MapName);
                 var mapInfo = GetMapInfo(internalId);
-                var contentTokens = GetContentTokens(addr);
+                var modStats = GetNodeModStats(addr);
+                var contentTokens = ModStatIds(modStats);
                 var badgeIds = GetBadgeContentIds(nodeUi);
                 var mapName = ResolveLocalizedName(internalId, mapInfo, EffectiveLanguage);
                 nodeCache.Add(new NodeData
@@ -1722,6 +1867,7 @@ namespace Atlas
                     RawContents = GetContentName(nodeUi),
                     ContentCount = GetContentCount(nodeUi),
                     ContentTokens = contentTokens,
+                    ModStats = modStats,
                     BadgeContentIds = badgeIds,
                     ContentNames = BuildContentNames(contentTokens, badgeIds, internalId, addr),
                     GridPosition = node.GridPosition,
@@ -1747,8 +1893,8 @@ namespace Atlas
                 if (addr == IntPtr.Zero)
                     continue;
 
-                // Cheap discriminator first: map nodes keep zeros at +0x338, the other button
-                // kinds (Breach 0 / Forest 1 / Tower 3) fail the exact Ocean row-index check.
+                // Cheap discriminator first: map nodes keep zeros at the row-index slot, the other
+                // button kinds (Breach 0 / Forest 1 / Tower 3) fail the exact Ocean row-index check.
                 if (Read<int>(IntPtr.Add(addr, RegionButtonRowIndexOffset)) != RegionButtonOceanRow)
                     continue;
                 if (Read<IntPtr>(IntPtr.Add(addr, RegionButtonRowPtrOffset)) == IntPtr.Zero)
@@ -1791,7 +1937,8 @@ namespace Atlas
                 var node = AtlasNode.Load(addr);
                 var internalId = NormalizeName(node.MapName);
                 var mapInfo = GetMapInfo(internalId);
-                var contentTokens = GetContentTokens(addr);
+                var modStats = GetNodeModStats(addr);
+                var contentTokens = ModStatIds(modStats);
                 var badgeIds = GetBadgeContentIds(nodeUi);
                 var mapName = ResolveLocalizedName(internalId, mapInfo, EffectiveLanguage);
                 nodeCache.Add(new NodeData
@@ -1807,6 +1954,7 @@ namespace Atlas
                     RawContents = GetContentName(nodeUi),
                     ContentCount = GetContentCount(nodeUi),
                     ContentTokens = contentTokens,
+                    ModStats = modStats,
                     BadgeContentIds = badgeIds,
                     ContentNames = BuildContentNames(contentTokens, badgeIds, internalId, addr),
                     GridPosition = node.GridPosition,
@@ -1859,7 +2007,7 @@ namespace Atlas
 
                     var internalId = NormalizeName((string)(nMapId.GetValue(map) ?? string.Empty));
                     var mapInfo = GetMapInfo(internalId);
-                    var tokens = ToUintArray(nTokens?.GetValue(map));
+                    var modStats = DecodeCoreModStats(ToUintArray(nTokens?.GetValue(map)));
                     var badgeIds = ToUintArray(nBadgeIds?.GetValue(map));
                     var mapName = ResolveLocalizedName(internalId, mapInfo, EffectiveLanguage);
                     var nodeAddr = (IntPtr)(nAddress.GetValue(map) ?? IntPtr.Zero);
@@ -1875,9 +2023,10 @@ namespace Atlas
                         State = ConvertCoreState(nState?.GetValue(map)),
                         RawContents = new List<string>(),
                         ContentCount = (int)(nBadgeCount?.GetValue(map) ?? 0),
-                        ContentTokens = tokens,
+                        ContentTokens = ModStatIds(modStats),
+                        ModStats = modStats,
                         BadgeContentIds = badgeIds,
-                        ContentNames = BuildContentNames(tokens, badgeIds, internalId, nodeAddr),
+                        ContentNames = BuildContentNames(ModStatIds(modStats), badgeIds, internalId, nodeAddr),
                         GridPosition = (StdTuple2D<int>)(nGrid.GetValue(map) ?? default(StdTuple2D<int>)),
                         Rating = GetMapRating(mapInfo),
                         RitualSpecial = this.RitualFeaturesOn && IsRitualSpecialNode(nodeAddr),
@@ -2407,6 +2556,34 @@ namespace Atlas
             ApplyContentLanguage(EffectiveLanguage);
         }
 
+        // Load the Expedition map-modifier catalog (json/expeditionmods.json): { "<statId>": { stat,
+        // name } }. Missing/unreadable file = the "Expedition mods" group simply matches nothing
+        // (its entries stay listed, so the user's colours/hops survive a bad regen).
+        private void LoadExpeditionMods()
+        {
+            ExpeditionModsById.Clear();
+            ExpeditionModsByStat.Clear();
+            var path = Path.Join(DllDirectory, "json", "expeditionmods.json");
+            if (!File.Exists(path))
+                return;
+
+            var entries = JsonConvert.DeserializeObject<Dictionary<string, ExpeditionModEntry>>(File.ReadAllText(path));
+            if (entries is null)
+                return;
+
+            foreach (var kv in entries)
+            {
+                var e = kv.Value;
+                if (e is null || string.IsNullOrWhiteSpace(e.Stat) || !uint.TryParse(kv.Key, out var id))
+                    continue;
+                e.Id = id;
+                if (string.IsNullOrWhiteSpace(e.Name))
+                    e.Name = e.Stat;
+                ExpeditionModsById[id] = e;
+                ExpeditionModsByStat[e.Stat] = e;
+            }
+        }
+
         // Special map-state contents that have a VisualIdentity icon but NO EndgameMapContent row, so
         // they are absent from mapcontent.json (which is generated row+100). Their badge+0x188 low16 is
         // a Stats.dat row id (NOT row+100) and DRIFTS by ±1 across game patches — so every observed id
@@ -2419,7 +2596,8 @@ namespace Atlas
         private static void SeedSpecialBadges()
         {
             const string grandMirror = "Grand Mirror";
-            foreach (var id in new uint[] { 24918u, 24919u })
+            // 1.0: map_delirium_has_giga_mirror = Stats row 24713 -> key 24714.
+            foreach (var id in new uint[] { 24713u, 24714u })
                 BadgeContentNames[id] = grandMirror;
             NameToIcon[grandMirror] = "AtlasIconContentGigaMirror";
             NameToDesc[grandMirror] = "Contains a reflection of the Map Boss. When the bosses are " +
@@ -2431,6 +2609,51 @@ namespace Atlas
         // Citadels, Lineage maps). The list is fixed; only per-entry colour/thickness/hops/draw and
         // the group master toggle are user-editable. Citadels carry the 'arbiter' tag in the data.
         private const string BuiltInGroupName = "Map Targets";
+        private const string BuiltInGroupKey = "maptargets";
+        // Second locked group: route to maps that ROLLED a given Expedition modifier. Entries are
+        // matched by "stat:<internal stat name>" against the node's own mod vector (GetNodeModStats),
+        // so this only ever lights up maps whose modifier the client already knows — on the sea that
+        // means a charted chunk (a fogged node carries no mod data at all).
+        private const string ExpeditionModsGroupName = "Expedition mods";
+        private const string ExpeditionModsGroupKey = "expeditionmods";
+        // Preset palette (the user's hex values): #3357E6 / #FCFCFC / #FDD400 / #FD0000 / #FD7300.
+        // Declared BEFORE the preset array: static field initializers run in declaration order, so a
+        // palette defined after it would still be default(Vector4) — i.e. transparent black — when
+        // the array captures it, with no compiler warning.
+        private static readonly Vector4 ModBlue = new(0.2f, 0.34117647f, 0.9019608f, 1f);
+        private static readonly Vector4 ModWhite = new(0.9882353f, 0.9882353f, 0.9882353f, 1f);
+        private static readonly Vector4 ModYellow = new(0.99215686f, 0.83137256f, 0f, 1f);
+        private static readonly Vector4 ModRed = new(0.99215686f, 0f, 0f, 1f);
+        private static readonly Vector4 ModOrange = new(0.99215686f, 0.4509804f, 0f, 1f);
+
+        // The preset, in the order it is listed in the UI. Stats come from json/expeditionmods.json
+        // (Mods.dat Domain=6 / GenerationType=23 — what an atlas map can roll); a stat missing from
+        // that json is still listed but matches nothing.
+        //
+        // This is a CURATED subset of that pool, not all of it: the quantity-ish rolls (relics,
+        // artifacts, verisium, vendor currency, the four chest-marker counts, both monster-marker
+        // counts) were dropped at the user's request — they roll often and aren't worth sailing to,
+        // so listing them only made the group long. json/expeditionmods.json still carries them, so
+        // re-adding one is a single line here.
+        //
+        // Colours and the on/off defaults below are the user's own tuned setup: the remnant rolls
+        // (the ones worth crossing the map for) are ON in yellow/red/orange, and the explosive-
+        // placement trio plus the two monster rolls are listed but OFF in blue/white — they matter
+        // once you are already there, not for choosing where to sail. Only a fresh install sees
+        // these; an existing group keeps whatever the user set (entries reconcile by Match key).
+        private static readonly (string Stat, Vector4 Color, bool On, int Hops)[] BuiltInExpeditionMods =
+        {
+            ("map_expedition_explosives_+%",                     ModBlue,   false, 25),
+            ("map_expedition_explosion_radius_+%",               ModBlue,   false, 25),
+            ("map_expedition_maximum_placement_distance_+%",     ModBlue,   false, 25),
+            ("map_expedition_twinned_elites",                    ModWhite,  false, 25),
+            ("map_expedition_saga_contains_boss",                ModYellow, false, 25),
+            ("map_logbook_expedition_remnants_+",                ModYellow, true,  25),
+            ("map_expedition2_remnants_have_at_least_x_slots",   ModRed,    true,  25),
+            ("map_logbook_has_at_least_1_expedition2_remnant_with_at_least_x_slots", ModRed, true, 25),
+            ("map_logbook_has_at_least_1_expedition2_remnant_with_a_power_rune",     ModOrange, true, 25),
+            ("map_expedition2_remnant_generation_has_x_lucky_rolls", ModYellow, true, 25),
+        };
         // Built-in targets, each matched by a full matcher key: "id:<MapId>" (exact internal id) or
         // "name:<DisplayName>" (every id-variant sharing that display name). Display names are resolved
         // live to the selected UI language (ContentEntryDisplayName). `On`/`Hops` are the default
@@ -2456,33 +2679,75 @@ namespace Atlas
             ("id:ExpeditionLogBook_Heath",      new Vector4(1.00f, 0.0f, 0.0f, 1f), false, 25),                // Moor of Fallen Skies
         };
 
-        // Make sure the locked built-in group exists and its content list matches the fixed preset,
-        // preserving any per-entry style the user has customised (matched by the Match key).
-        private void EnsureBuiltInContentGroup()
+        // Make sure both locked built-in groups exist and their content lists match the fixed presets,
+        // preserving any per-entry style the user has customised (matched by the Match key). Neither
+        // group's entries can be added or removed in the UI — only toggled/recoloured/re-hopped, and
+        // the group's line thickness adjusted.
+        private void EnsureBuiltInContentGroups()
         {
             if (Settings?.ContentGroups == null)
                 return;
 
-            var grp = Settings.ContentGroups.Find(g => g.Locked);
+            // Expedition mods seed the group master OFF: its routes are a deliberate "I am farming
+            // this today" choice, unlike Map Targets (citadels/mothersoul), which is useful from the
+            // first launch. The off-screen markers ride on the same master switch.
+            EnsureLockedGroup(ExpeditionModsGroupKey, ExpeditionModsGroupName, 1.5f,
+                System.Array.ConvertAll(BuiltInExpeditionMods, e => ("stat:" + e.Stat, e.Color, e.On, e.Hops)),
+                seedDrawPaths: false);
+            EnsureLockedGroup(BuiltInGroupKey, BuiltInGroupName, 1.5f, BuiltInTargets, seedDrawPaths: true);
+
+            // Locked groups first and in preset order (Expedition mods above Map Targets); user groups
+            // keep their relative order below them. Sorting here rather than on insert keeps the order
+            // stable for configs written before the second preset existed.
+            int Rank(ContentGroupSettings g) => g.Key switch
+            {
+                ExpeditionModsGroupKey => 0,
+                BuiltInGroupKey => 1,
+                _ => 2,
+            };
+            var ordered = new List<ContentGroupSettings>(Settings.ContentGroups);
+            ordered.Sort((a, b) => Rank(a).CompareTo(Rank(b)));
+            Settings.ContentGroups.Clear();
+            Settings.ContentGroups.AddRange(ordered);
+        }
+
+        // Reconcile one locked group against its preset. Entries are matched by their Match key, so a
+        // user's colour/hops/toggle survive a preset reorder, a rename, or a json regen; entries that
+        // left the preset are dropped and new ones appear with the preset default.
+        private void EnsureLockedGroup(string key, string name, float thickness,
+            (string Match, Vector4 Color, bool On, int Hops)[] preset, bool seedDrawPaths)
+        {
+            var grp = Settings.ContentGroups.Find(g => string.Equals(g.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (grp == null && string.Equals(key, BuiltInGroupKey, StringComparison.Ordinal))
+            {
+                // Config written before groups carried a key: the single locked group there is the
+                // map-targets preset. Adopt it instead of creating a duplicate.
+                grp = Settings.ContentGroups.Find(g => g.Locked && string.IsNullOrEmpty(g.Key));
+            }
+
             bool freshGroup = grp == null;
             if (freshGroup)
             {
-                grp = new ContentGroupSettings { Name = BuiltInGroupName, Locked = true, LineThickness = 1.5f };
+                grp = new ContentGroupSettings { Name = name, LineThickness = thickness };
                 Settings.ContentGroups.Insert(0, grp);
             }
 
-            var reconciled = new List<ContentRouteEntry>(BuiltInTargets.Length);
+            grp.Locked = true;
+            grp.Key = key;
+            grp.Name = name;
+
+            var reconciled = new List<ContentRouteEntry>(preset.Length);
             bool anyMatched = false;
-            foreach (var (match, color, on, hops) in BuiltInTargets)
+            foreach (var (match, color, on, hops) in preset)
             {
-                // Fallback label = the matcher value (after "id:" / "name:"); the UI resolves the
-                // localized display name from it via ContentEntryDisplayName.
+                // Fallback label = the matcher value (after "id:" / "name:" / "stat:"); the UI resolves
+                // the localized display name from it via ContentEntryDisplayName.
                 int sep = match.IndexOf(':');
                 var label = sep >= 0 ? match[(sep + 1)..] : match;
                 var existing = grp.Contents?.Find(c => string.Equals(c.Match, match, StringComparison.OrdinalIgnoreCase));
                 if (existing != null)
                 {
-                    existing.ContentName = label;  // fallback label; UI shows the localized map name
+                    existing.ContentName = label;  // fallback label; UI shows the resolved name
                     reconciled.Add(existing);
                     anyMatched = true;
                 }
@@ -2493,10 +2758,32 @@ namespace Atlas
             }
             grp.Contents = reconciled;
 
-            // Fresh group, or migration from an older preset (no entry matched the new id: keys): apply
-            // the seed default for the group master (on). An existing id-format group keeps the user's choice.
+            // Fresh group, or migration from an older preset (no entry matched the new keys): apply the
+            // preset's seed for the group master. An up-to-date group keeps the user's choice.
             if (freshGroup || !anyMatched)
-                grp.DrawPaths = true;
+                grp.DrawPaths = seedDrawPaths;
+        }
+
+        // Matcher prefix for a rolled map modifier: "stat:<internal stat name>" (see BuiltInExpeditionMods).
+        private const string StatMatchPrefix = "stat:";
+
+        // Does this node carry the modifier named by `stat`? The node stores modifiers by stat id, and
+        // ids drift every patch, so the stable internal NAME is resolved through the catalog first —
+        // an unknown name (json missing or regenerated without it) matches nothing rather than
+        // matching whatever id happens to sit there now.
+        private static bool MatchModStat(string stat, in NodeData nd)
+        {
+            if (string.IsNullOrEmpty(stat)
+                || nd.ModStats is not { Length: > 0 }
+                || !ExpeditionModsByStat.TryGetValue(stat, out var entry))
+                return false;
+
+            foreach (var (id, _) in nd.ModStats)
+            {
+                if (id == entry.Id)
+                    return true;
+            }
+            return false;
         }
 
         // Evaluate a built-in map matcher against a node: "id:<MapId>" (exact internal id),
@@ -2536,6 +2823,14 @@ namespace Atlas
             }
             if (!string.IsNullOrEmpty(e.Match) && e.Match.StartsWith("name:", StringComparison.OrdinalIgnoreCase))
                 return ResolveLocalizedMapName(e.Match[5..], EffectiveLanguage);
+            if (!string.IsNullOrEmpty(e.Match) && e.Match.StartsWith(StatMatchPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                // Map-modifier entry: the plugin's own UI dictionary first (translatable), then the
+                // catalog's English label, then the raw stat name so a missing json still reads.
+                var stat = e.Match[StatMatchPrefix.Length..];
+                var fallback = ExpeditionModsByStat.TryGetValue(stat, out var mod) ? mod.Name : stat;
+                return this.L("atlas.expmod." + stat, fallback);
+            }
             return LocalizedName(e.ContentName);
         }
 
@@ -3004,8 +3299,113 @@ namespace Atlas
             }
             public void Dispose()
             {
-                ImGui.PopFont();
+                // Order MIRRORS the ctor and must not be swapped: PopFont() re-binds the previous
+                // font through SetCurrentFont, which recomputes its size from font->Scale. Popping
+                // while the scale is still multiplied bakes OUR scale into the restored context, so
+                // everything drawn afterwards -- GameHelper's own windows included -- came out
+                // resized. Restore the shared font's scale first, then pop.
                 _font.Scale = _prevScale;
+                ImGui.PopFont();
+            }
+        }
+
+        // Shared background for both halves of a pointer (edge pill and under-name chip), so the pill
+        // the user followed to the edge is visibly the same pill once it lands on the map.
+        private static readonly Vector4 OffscreenPointerBackground = new(0.05f, 0.05f, 0.05f, 0.85f);
+
+        // Off-screen Target-farming compass: one pill per (target, screen edge), pinned where the line
+        // from the screen centre to that map crosses the screen border, labelled "[hops] <target>".
+        // Scroll that way and the map eventually comes on screen, where the node pass draws the same
+        // pill under its name without the hop count. Serves every group in the section — content
+        // entries, map targets and Expedition modifiers alike; the label is whatever the entry shows
+        // in the settings row.
+        //
+        // Only the NEAREST map of a given target on a given edge gets a pill: an enabled entry with a
+        // dozen matches off-screen would otherwise line the whole border with duplicates of one word,
+        // and the nearest is the one worth walking to anyway.
+        private static void DrawOffscreenPointers(ImDrawListPtr drawList,
+            List<(Vector2 Target, int Hops, string Label, Vector4 Color)> markers, float uiScale, float range)
+        {
+            var display = ImGui.GetIO().DisplaySize;
+            if (display.X < 1f || display.Y < 1f)
+                return;
+
+            var center = display * 0.5f;
+            float margin = 60f * uiScale;
+            var min = new Vector2(margin, margin);
+            var max = new Vector2(MathF.Max(margin + 1f, display.X - margin),
+                                  MathF.Max(margin + 1f, display.Y - margin));
+
+            // Nearest first: with several pills competing for one spot the closest map keeps the
+            // exact edge point and the others stack away from it. Unknown hops (-1, no route computed
+            // this frame) sort last.
+            // Range gate. The hop count can NOT stand in for distance here: hops are measured from the
+            // accessible frontier, and with ~170 accessible maps scattered over the whole atlas a map
+            // on the opposite side of the world reads as 0-3 hops just like the one next door. Without
+            // this gate the pointers aimed at maps hundreds of grid units away and "led into the fog
+            // forever". Distance is taken in screens, which scales with the atlas zoom for free.
+            if (range > 0f)
+            {
+                float halfW = MathF.Max(1f, display.X * 0.5f);
+                float halfH = MathF.Max(1f, display.Y * 0.5f);
+                markers.RemoveAll(m =>
+                {
+                    float dx = (m.Target.X - center.X) / halfW;
+                    float dy = (m.Target.Y - center.Y) / halfH;
+                    return MathF.Sqrt(dx * dx + dy * dy) > range;
+                });
+                if (markers.Count == 0)
+                    return;
+            }
+
+            // Nearest ON SCREEN first, so when several pills want one spot the map you'd actually
+            // scroll to keeps the exact edge point and the rest stack away from it. (Sorting by hops
+            // would hand the slot to whichever map happens to sit next to an accessible one.)
+            markers.Sort((a, b) => Vector2.DistanceSquared(a.Target, center)
+                .CompareTo(Vector2.DistanceSquared(b.Target, center)));
+
+            float pillH = 18f * uiScale;
+            float step = pillH + 3f * uiScale;
+            var placed = new List<RectangleF>(markers.Count);
+            var takenEdges = new HashSet<(string, int)>();
+
+            foreach (var m in markers)
+            {
+                var edge = GetLineRectangleIntersection(m.Target, center, min, max);
+
+                // Which border the point landed on — 0 left, 1 right, 2 top, 3 bottom. Used both to
+                // de-duplicate per mod and to decide which way overlapping pills stack.
+                float dl = MathF.Abs(edge.X - min.X), dr = MathF.Abs(edge.X - max.X);
+                float dt = MathF.Abs(edge.Y - min.Y), db = MathF.Abs(edge.Y - max.Y);
+                float best = MathF.Min(MathF.Min(dl, dr), MathF.Min(dt, db));
+                int side = best == dl ? 0 : best == dr ? 1 : best == dt ? 2 : 3;
+                bool vertical = side is 0 or 1;   // pills on the left/right borders stack downwards
+
+                if (!takenEdges.Add((m.Label, side)))
+                    continue;
+
+                var label = m.Hops >= 0
+                    ? "[" + m.Hops.ToString(CultureInfo.InvariantCulture) + "] " + m.Label
+                    : m.Label;
+                float w = MathF.Max(pillH, ImGui.CalcTextSize(label).X + 8f * uiScale);
+
+                // Keep the whole pill on screen, then nudge it along its border until it stops
+                // overlapping a pill already placed there.
+                float cx = Math.Clamp(edge.X, w * 0.5f + 2f, MathF.Max(w * 0.5f + 2f, display.X - w * 0.5f - 2f));
+                float top = Math.Clamp(edge.Y - pillH * 0.5f, 2f, MathF.Max(2f, display.Y - pillH - 2f));
+                for (int attempt = 0; attempt < 12; attempt++)
+                {
+                    var rect = new RectangleF(cx - w * 0.5f, top, w, pillH);
+                    if (!placed.Exists(r => r.IntersectsWith(rect)))
+                        break;
+                    if (vertical)
+                        top += step;
+                    else
+                        cx += w * 0.5f + step;
+                }
+
+                placed.Add(new RectangleF(cx - w * 0.5f, top, w, pillH));
+                DrawPill(drawList, label, cx, top, OffscreenPointerBackground, m.Color, uiScale);
             }
         }
 
@@ -3173,7 +3573,7 @@ namespace Atlas
                 return false;
 
             long c = bytes / stride;
-            if (c <= 0 || c > 10000)
+            if (c <= 0 || c > 100000)
                 return false;
 
             count = (int)c;
@@ -3442,20 +3842,38 @@ namespace Atlas
         }
 
         // Read the panel's active atlas stats (id -> value, value!=0 only). Chain from
-        // ritualLineToggleNode: panel+0x320 -> +0x1b0 -> +0x3a20 -> vector [+0x408 begin, +0x410 end],
+        // ritualLineToggleNode: panel+X -> +0x1b0 -> +0x3a20 -> vector [+0x408 begin, +0x410 end],
         // stride 0x28 (10 int32): stat id @ +0x00, value @ +0x08. Gates the reservoir pool and gives
-        // the line length (5 + map_ritual_rite_additional_maps, binary id 0x670b).
+        // the line length (5 + map_ritual_rite_additional_maps, runtime stat id 0x670d).
+        //
+        // The first hop is a field of the panel, which is a UiElement, so 0.5.5's -0x18 of everything
+        // after UiElementBase.ParentPtr applies: 0x320 -> 0x308. It was a raw literal and got missed
+        // when the named panel offsets were shifted. Both are probed and the read self-validates
+        // (a wrong base yields either null or a span that is not a whole number of 0x28 entries),
+        // so this keeps working whichever base is live.
+        private static readonly int[] RitualStatsBaseOffsets = { 0x308, 0x320 };
+
         private static Dictionary<int, int> ReadRitualStats(IntPtr panel)
         {
+            foreach (var baseOffset in RitualStatsBaseOffsets)
+            {
+                var got = ReadRitualStatsAt(panel, baseOffset);
+                if (got.Count > 0) return got;
+            }
+            return new Dictionary<int, int>();
+        }
+
+        private static Dictionary<int, int> ReadRitualStatsAt(IntPtr panel, int baseOffset)
+        {
             var stats = new Dictionary<int, int>();
-            var o1 = Read<IntPtr>(IntPtr.Add(panel, 0x320));
+            var o1 = Read<IntPtr>(IntPtr.Add(panel, baseOffset));
             if (o1 == IntPtr.Zero) return stats;
             var o2 = Read<IntPtr>(IntPtr.Add(o1, 0x1b0));
             if (o2 == IntPtr.Zero) return stats;
-            var holder = Read<IntPtr>(IntPtr.Add(o2, 0x3a20));
+            var holder = Read<IntPtr>(IntPtr.Add(o2, 0x3ca8));   // 1.0: 0x3aa0 -> 0x3ca8;   // 2026-11-07 patch: 0x3a20 -> 0x3aa0 (ritualLineToggleNode)
             if (holder == IntPtr.Zero) return stats;
-            var begin = Read<IntPtr>(IntPtr.Add(holder, 0x408));
-            var end = Read<IntPtr>(IntPtr.Add(holder, 0x410));
+            var begin = Read<IntPtr>(IntPtr.Add(holder, 0x418)); // 1.0: 0x408 -> 0x418
+            var end = Read<IntPtr>(IntPtr.Add(holder, 0x420)); // 1.0: 0x410 -> 0x420
             if (begin == IntPtr.Zero || end == IntPtr.Zero) return stats;
             long bytes = end.ToInt64() - begin.ToInt64();
             if (bytes <= 0 || bytes % 0x28 != 0 || bytes > 0x28 * 8192L) return stats;
@@ -3473,11 +3891,11 @@ namespace Atlas
             return stats;
         }
 
-        // Whether a line node ALSO gets a second Rite mod: rand(100) < chance stat 0x670C
-        // (map_ritual_rite_additional_modifier_chance_%), on a separate deterministic stream
-        // seeded [lineId, committedCount, candIdx, salt] — the salt appears ONLY in this coin
-        // flip, never in the mod-pick seed.
-        private const int StatSecondModChance = 0x670c;
+        // Whether a line node ALSO gets a second Rite mod: rand(100) < chance stat 0x670E
+        // (map_ritual_rite_additional_modifier_chance_%, Stats.dat row 26381 in 0.5.5; was 0x670c),
+        // on a separate deterministic stream seeded [lineId, committedCount, candIdx, salt] — the
+        // salt appears ONLY in this coin flip, never in the mod-pick seed.
+        private const int StatSecondModChance = (int)GameStats.map_ritual_rite_additional_modifier_chance_percentage;
         private const uint SecondModCoinSalt = 0x91DA3AD9;
         private const string TwoModFilterOption = "[2 mods]";  // pseudo-entry in the reward dropdown
 
@@ -3559,8 +3977,7 @@ namespace Atlas
         // While drawing the ritual line the game shows a header with how many maps can still
         // be picked (the first pick — the start node — consumes one). Authoritative live value,
         // so it overrides the computed 5 + additional-maps stat when readable.
-        // GameUi → [22] → [2] → [0], leaf fp 0x502EE1, wstring at +0x4C0 (found via UiExplorer).
-        private static readonly int[] RitualPickCounterPath = { 22, 2, 0 };
+        private static readonly int[] RitualPickCounterPath = { 23, 2, 0 };
         private const uint RitualPickCounterFp = 0x502EE1;
 
         // Reads the counter as the first integer in the label text (locale-independent).
@@ -3584,7 +4001,7 @@ namespace Atlas
                 || (leaf.Flags & IsVisibleMask) == 0)
                 return false;
 
-            var text = ReadGameWString(IntPtr.Add(addr, TextElementTextOffset));
+            var text = UiElementBase.ReadLabelText(addr);
             if (string.IsNullOrEmpty(text))
                 return false;
             int n = 0;
@@ -3601,8 +4018,11 @@ namespace Atlas
             return true;
         }
 
-        // Line-length atlas stat (binary id = tsv id - 1). map_ritual_rite_additional_maps.
-        private const int StatAdditionalMaps = 0x670b;
+        // Line-length atlas stat. Runtime stat id = Stats.dat row + 1 (confirmed live in 0.5.5:
+        // token 0x65D1 == row 26064 map_is_rite_of_the_nameless). 0.5.5 moved
+        // map_ritual_rite_additional_maps from row 26378 to 26380, so 0x670b -> 0x670d; the old id
+        // now names arbiter_of_divinity_player_divinity.
+        private const int StatAdditionalMaps = (int)GameStats.map_ritual_rite_additional_maps;
         private const int RitualBaseLineLength = 5;   // AtlasPanel_ritualLineToggleNode: stat + 5
         private const int RitualMaxLookaheadDepth = 16;
         private const int RitualMaxPredictNodes = 4000;
@@ -3661,15 +4081,14 @@ namespace Atlas
             foreach (var row in ritualPool)
             {
                 if (row.W <= 0) continue;
-                if (row.Cond == 0 || stats.ContainsKey(row.Cond) || stats.ContainsKey(row.Cond - 1))
+                // ConditionStat is a Stats.dat ROW; the panel's table is keyed by runtime id = row + 1.
+                if (row.Cond == 0 || stats.ContainsKey(row.Cond + 1))
                     pool.Add(row);
             }
 
-            int addlMaps = stats.TryGetValue(StatAdditionalMaps, out var am) ? am
-                         : stats.TryGetValue(StatAdditionalMaps + 1, out var am2) ? am2 : 0;
+            int addlMaps = stats.GetValueOrDefault(StatAdditionalMaps);
             int lineLen = RitualBaseLineLength + Math.Max(0, addlMaps);
-            int secondChance = stats.TryGetValue(StatSecondModChance, out var sc) ? sc
-                             : stats.TryGetValue(StatSecondModChance + 1, out var sc2) ? sc2 : 0;
+            int secondChance = stats.GetValueOrDefault(StatSecondModChance);
             // The in-game "Select N maps" header is the authoritative remaining-picks count
             // (assumed to decrement as nodes commit — the roll log records it for verification);
             // when readable it overrides the stat-derived length.
@@ -3976,14 +4395,12 @@ namespace Atlas
             uint lineId = Read<uint>(IntPtr.Add(panel, PanelLineIdOffset));
 
             var stats = ReadRitualStats(panel);
-            int addl = stats.TryGetValue(StatAdditionalMaps, out var am) ? am
-                     : stats.TryGetValue(StatAdditionalMaps + 1, out var am2) ? am2 : 0;
+            int addl = stats.GetValueOrDefault(StatAdditionalMaps);
             int lineLen = RitualBaseLineLength + Math.Max(0, addl);
             if (TryReadRitualPickCounter(out var picksLeft))
                 lineLen = committedReal + picksLeft;
             int maxDepth = Math.Max(0, lineLen - prefixCount);
-            int secondChance = stats.TryGetValue(StatSecondModChance, out var sc) ? sc
-                             : stats.TryGetValue(StatSecondModChance + 1, out var sc2) ? sc2 : 0;
+            int secondChance = stats.GetValueOrDefault(StatSecondModChance);
 
             var sigSb = new StringBuilder();
             sigSb.Append(lineId).Append('#').Append(maxDepth);
@@ -4006,7 +4423,8 @@ namespace Atlas
             foreach (var row in ritualPool)
             {
                 if (row.W <= 0) continue;
-                if (row.Cond == 0 || stats.ContainsKey(row.Cond) || stats.ContainsKey(row.Cond - 1))
+                // ConditionStat is a Stats.dat ROW; the panel's table is keyed by runtime id = row + 1.
+                if (row.Cond == 0 || stats.ContainsKey(row.Cond + 1))
                     pool.Add(row);
             }
 
@@ -4461,7 +4879,7 @@ namespace Atlas
                     {
                         var child = Read<IntPtr>(IntPtr.Add(addr, RitualModsChildOffset));
                         if (child != IntPtr.Zero)
-                            text = ReadGameWString(IntPtr.Add(child, TextElementTextOffset));
+                            text = UiElementBase.ReadLabelText(child);
                     }
                     entries.Add(new
                     {
@@ -4617,6 +5035,15 @@ namespace Atlas
         // the atlas map-node fp). Verified live for PoE2 0.5.x.
         private const uint AtlasMapNodeFp = 0x00542EF3;
         private const uint IsVisibleMask = 0x800u;
+
+        // 0.5.5: the UiElement flag word moved 0x180 -> 0x168 (UiElementBase's tail lost 0x18).
+        // Most of this plugin reads Flags through GameHelper's UiElementBaseOffset and so was
+        // carried by the core fix, but three places read the word RAW off a child address to avoid
+        // materialising a whole UiElement -- and those kept reading 0x180. That is what blanked the
+        // overlay: HasAtlasNodeChild below is the TERMINAL check of the fingerprint walk, so with a
+        // stale flag word no candidate container ever looked like a node list, GetAtlasPanelAddress
+        // returned Zero, and DrawUI bailed at `!atlasUi.IsVisible` before reading a single node.
+        // Nothing logged an error and the core's own node data was perfect the whole time.
         private const int NodeFlagsOffset = UiElementBaseOffset.FlagsOff;
 
         // KB/Mouse: the panel is a DIRECT child of GameUi → Panel→Gate→NodeList (3 hops).
@@ -4708,7 +5135,9 @@ namespace Atlas
         private static bool HasAtlasNodeChild(IntPtr containerAddr)
         {
             var container = Read<UiElement>(containerAddr);
-            int n = Math.Min(container.Length, 64);
+            // 0.5.5h: the list can open with 1000+ non-node widgets (fp 0x5026F0) before the first
+            // map node, so scan the whole list; the loop still returns on the first node found.
+            int n = Math.Min(container.Length, 30000);
             for (int i = 0; i < n; i++)
             {
                 var childAddr = container.GetChildAddress(i);
@@ -4806,8 +5235,24 @@ namespace Atlas
         //   • the 5 atlas mechanics OVERRIDE with their dedicated map_atlas_node_has_* display stat
         //     (delirium/abyss/ritual/incursion→"Vaal Beacons"/breach)
         //   • map_spawn_atlas_point_doodad_after_boss_kill → "(atlas skill point)" (suppressed marker)
-        // Cross-checked LIVE on 8 nodes: boss 0x4C59, Delirium 0x6871, Abyss 0x6872, Ritual 0x6873,
-        // Vaal Beacons 0x6874, Breach 0x6875, Notable Location 0x3A5E, skill-point 0x65F7 — all match.
+        // Cross-checked on 8 nodes for the 0.5.4 build: boss 0x4C59, Delirium 0x6871, Abyss 0x6872,
+        // Ritual 0x6873, Vaal Beacons 0x6874, Breach 0x6875, Notable Location 0x3A5E, skill-point
+        // 0x65F7. ALL OF THOSE ARE STALE as of 0.5.5 — the table below is the regenerated one.
+        //
+        // The id is `Stats row + 1`, so every insertion into Stats shifts everything after it. 0.5.5
+        // added 106 rows in several places, so the shift GROWS along the table: +1 by the boss, +2 by
+        // the atlas-content block. Verified directly in the 0.5.5 Stats dump:
+        //     row 19545 map_contains_powerful_map_boss   -> 0x4C5A  (was 0x4C59)
+        //     row 26738 map_atlas_node_has_delirium      -> 0x6873  (0x6873 used to be Ritual)
+        //     row 26740 map_atlas_node_has_ritual        -> 0x6875  (0x6875 used to be Breach)
+        // and live on a node the player confirmed as Ritual, whose only token is 0x65D1 = row 26064
+        // map_is_rite_of_the_nameless.
+        //
+        // DO NOT verify this table against GameHelper core's AtlasMapNode / AtlasMapNodeContent id
+        // tables: those are a SEPARATE hardcoded copy carrying the 0.5.4 ids, so the effect
+        // descriptions they hand out (and everything downstream of them, including McpBridge's
+        // `effects` field) name 0.5.4 content for a 0.5.5 id. Reading them as ground truth is what
+        // made this table look wrong when it is right; the client's own Stats rows are the source.
         //
         // REGENERATE PER PATCH (ids are Stats rows, which drift — e.g. Vaal Beacons 0x686D→0x6874 since
         // the previous build): re-dump EndgameMapContent.tsv + Stats.tsv and remap Stats[0]+1.
@@ -4815,70 +5260,103 @@ namespace Atlas
         // name under low16 keying — a minor, rare mislabel. Unknown ids fall through to low16 hex.
         private static readonly Dictionary<uint, string> ContentTokenNames = new()
         {
-            [0x04D8] = "Affluent Armies",
-            [0x0550] = "Wisdom's Teachings",
-            [0x0890] = "Fleeing Exile",
-            [0x0962] = "Monstrous Treasure",
-            [0x0963] = "Power of Faith",
-            [0x0A8C] = "Spirit Migration",
-            [0x127C] = "Behemoth's Bounty",
-            [0x1283] = "Corrupted Mirage",
-            [0x12BF] = "Fragment of Immortality",
-            [0x153C] = "Ancient Trove",
-            [0x157F] = "Headhunters",
-            [0x1867] = "Abyss",
-            [0x1C43] = "Vaal Beacons",
-            [0x2096] = "Echoes of Power",
-            [0x2D80] = "Delirium",
-            [0x3174] = "Twice-Locked Boxes",
-            [0x3210] = "Arcane Hordes",
-            [0x3252] = "Surprising Alliances",
-            [0x336E] = "Ritual",
-            [0x3411] = "Expedition",
-            [0x3898] = "Azmeri Champion",
-            [0x3A5E] = "Notable Location",
-            [0x3DCB] = "Crystalised Twinning",
-            [0x4C59] = "Powerful Map Boss",
-            [0x4E89] = "Energized Ley Lines",
-            [0x5477] = "Mirage of Riches",
-            [0x55C1] = "Immured Fury",
-            [0x592C] = "Overrun by the Abyssal",
-            [0x5DFC] = "Breach",
-            [0x5DFD] = "Irradiated",
-            [0x5E2B] = "Scattered Stones",
-            [0x60C4] = "Breach Hive",
-            [0x6112] = "Azmeri Energisation",
-            [0x613B] = "Tight Pockets",
-            [0x615A] = "Grand Mirror",     // stat-based (map_delirium_has_giga_mirror+1), no EndgameMapContent row
-            [0x61CA] = "Twinned Terrors",
-            [0x6206] = "Rites of the Rogues",
-            [0x6229] = "Stolen Power",
-            [0x622F] = "Large Congregation",
-            [0x6247] = "Nature Shrines",
-            [0x6301] = "Hunting Grounds",
-            [0x634D] = "Power Struggle",
-            [0x6350] = "Indomitable Essence",
-            [0x6355] = "Azmeri Bloodline",
-            [0x6361] = "Exceptional Find",
-            [0x64E3] = "Essence Trove",
-            [0x64E4] = "Spirit Guide",
-            [0x6504] = "Water Influence",
-            [0x6505] = "Mountain Influence",
-            [0x6506] = "Grass Influence",
-            [0x6507] = "Forest Influence",
-            [0x6508] = "Swamp Influence",
-            [0x6509] = "Desert Influence",
-            [0x653D] = "Persistent Devotion",
-            [0x65F7] = "(atlas skill point)",
-            [0x6762] = "Trialmaster's Trainee",
-            [0x6763] = "Sekhema's Student",
-            [0x6764] = "Gigantic Uprising",
-            [0x6765] = "Glimmering Mutation",
-            [0x6871] = "Delirium",
-            [0x6872] = "Abyss",
-            [0x6873] = "Ritual",
-            [0x6874] = "Vaal Beacons",
-            [0x6875] = "Breach",
+            // 1.0: regenerated by gen_contenttokens.py from the 1.0 game_dat dump.
+            [0x04CC] = "Affluent Armies",
+            [0x0545] = "Wisdom's Teachings",
+            [0x087E] = "Fleeing Exile",
+            [0x08E0] = "Risen Sanguar",
+            [0x094D] = "Monstrous Treasure",
+            [0x094E] = "Power of Faith",
+            [0x0A73] = "Spirit Migration",
+            [0x1204] = "Scattered Essences",
+            [0x1238] = "Behemoth's Bounty",
+            [0x123F] = "Corrupted Mirage",
+            [0x127B] = "Fragment of Immortality",
+            [0x14F1] = "Ancient Trove",
+            [0x1534] = "Headhunters",
+            [0x1819] = "Abyss",
+            [0x1BF0] = "Vaal Beacons",
+            [0x202F] = "Echoes of Power",
+            [0x2594] = "Advanced Tutelage",
+            [0x2CA4] = "Delirium",
+            [0x308B] = "Twice-Locked Boxes",
+            [0x3127] = "Arcane Hordes",
+            [0x3169] = "Surprising Alliances",
+            [0x3284] = "Ritual",
+            [0x3324] = "Expedition",
+            [0x37A5] = "Azmeri Champion",
+            [0x396A] = "Notable Location",
+            [0x39FE] = "Extra Technique",
+            [0x3CD7] = "Crystalised Twinning",
+            [0x4B3A] = "Powerful Map Boss",
+            [0x4D6E] = "Energized Ley Lines",
+            [0x5368] = "Mirage of Riches",
+            [0x5391] = "Battle Buddies",
+            [0x54B9] = "Immured Fury",
+            [0x5837] = "Overrun by the Abyssal",
+            [0x5D1E] = "Breach",
+            [0x5D1F] = "Irradiated",
+            [0x5D4D] = "Scattered Stones",
+            [0x5E54] = "Expert Armies",
+            [0x5FE9] = "Breach Hive",
+            [0x603D] = "Azmeri Energisation",
+            [0x6067] = "Tight Pockets",
+            [0x608A] = "Grand Mirror",
+            [0x60FE] = "Twinned Terrors",
+            [0x6140] = "Rites of the Rogues",
+            [0x616C] = "Stolen Power",
+            [0x6172] = "Large Congregation",
+            [0x6195] = "Nature Shrines",
+            [0x6256] = "Hunting Grounds",
+            [0x62A3] = "Power Struggle",
+            [0x62A6] = "Indomitable Essence",
+            [0x62AB] = "Azmeri Bloodline",
+            [0x62B9] = "Exceptional Find",
+            [0x6445] = "Essence Trove",
+            [0x6446] = "Spirit Guide",
+            [0x6468] = "Water Influence",
+            [0x6469] = "Mountain Influence",
+            [0x646A] = "Grass Influence",
+            [0x646B] = "Forest Influence",
+            [0x646C] = "Swamp Influence",
+            [0x646D] = "Desert Influence",
+            [0x64A9] = "Persistent Devotion",
+            [0x656F] = "(atlas skill point)",
+            [0x66DF] = "Trialmaster's Trainee",
+            [0x66E0] = "Sekhema's Student",
+            [0x66E1] = "Gigantic Uprising",
+            [0x66E2] = "Glimmering Mutation",
+            [0x67D3] = "Sacred Spirit",
+            [0x67F4] = "Delirium",
+            [0x67F5] = "Abyss",
+            [0x67F6] = "Ritual",
+            [0x67F7] = "Vaal Beacons",
+            [0x67F8] = "Breach",
+            [0x6C73] = "Viridian Wildwood",
+            [0x6C82] = "Abyssal Fissure",
+            [0x7487] = "Karui Militia",
+            [0x7488] = "Ezomyte Militia",
+            [0x7489] = "Maraketh Militia",
+            [0x748A] = "Karui Scouts",
+            [0x748B] = "Ezomyte Scouts",
+            [0x748C] = "Maraketh Scouts",
+            [0x7497] = "Bloodbound Scouts",
+            [0x74EC] = "Romira's Devoted",
+            [0x74EF] = "War Supplies",
+            [0x7514] = "Bloodbound Rogues",
+            [0x7515] = "Bloodbound Feeder",
+            [0x7533] = "Lattices of Blood",
+            [0x7534] = "Blood Soaked Stones",
+            [0x7535] = "Sanguine Stashes",
+            [0x7537] = "Sovereignty of the Bloodbound",
+            [0x75A6] = "Domain of Brambles",
+            [0x75A7] = "Domain of Vermin",
+            [0x75A8] = "Domain of the Chimera",
+            [0x75A9] = "Domain of Hyenas",
+            [0x75AA] = "Domain of Great Apes",
+            [0x75AB] = "Domain of Plague",
+            [0x75AC] = "Domain of Arachnoids",
+            [0x75AD] = "Domain of Brine",
         };
 
         // Resolve a content token to its display name via its LOW16 id (see ContentTokenNames). Unknown
@@ -4894,8 +5372,8 @@ namespace Atlas
         // UiElement at element+0x350 (begin) / +0x358 (end). Stable per content type (two
         // PowerfulMapBoss nodes give the identical vector). NOTE: populated only for VISIBLE
         // (rendered) nodes — culled/hidden nodes carry no tokens. See docs/re-findings.md §2.10.
-        private const int ContentVecBeginOffset = 0x350;
-        private const int ContentVecEndOffset = 0x358;
+        private const int ContentVecBeginOffset = 0x388;  // 1.0: 0x360 -> 0x388 (vtable at 0x380);  // 2026-11-07 patch: +0x10, verified live
+        private const int ContentVecEndOffset = 0x390;
         private const int MaxContentTokens = 32;   // sanity cap (content lists are tiny)
         public static uint[] GetContentTokens(IntPtr nodeAddr)
         {
@@ -4916,6 +5394,78 @@ namespace Atlas
             for (int i = 0; i < count; i++)
                 tokens[i] = Read<uint>(IntPtr.Add(begin, i * sizeof(uint)));
             return tokens;
+        }
+
+        // ── Node map modifiers ───────────────────────────────────────────────────────────────────
+        // The +0x350 vector is NOT a pool of content ids: it is std::vector<{u32 StatId; u32 Value}>
+        // (stride 8) — the node's rolled MAP MODIFIERS, the same layout as the active zone's mod
+        // vector (AreaInstance+0x150) and with the same off-by-one, `StatId = Stats.dat row + 1`.
+        // A content marker is just a pair whose Value is 1 ("Area contains Expedition"); a pair with
+        // Value != 1 is a numeric modifier and Value is the number the game's tooltip prints.
+        // Verified live 0.5.5b: node 1214 ExpeditionLogBook_Tropical → (13473, 44) =
+        // map_expedition_explosives_+% = "+44% increased number of Expedition explosives".
+        // See obsidian poe2/Atlas.md §"Спец-модификаторы карт на нодах".
+        //
+        // Reading them as a flat u32 array (what this plugin used to do) makes every second word —
+        // the VALUE — look like a content id, and throws the magnitude away.
+        public static (uint Stat, int Value)[] GetNodeModStats(IntPtr nodeAddr)
+            => DecodeModPairs(GetContentTokens(nodeAddr));
+
+        private static readonly (uint Stat, int Value)[] NoModStats = System.Array.Empty<(uint, int)>();
+
+        // Raw vector words (self-read path) → {StatId, Value} pairs. An odd word count means a torn
+        // read, so the whole list is dropped rather than shifted by one.
+        public static (uint Stat, int Value)[] DecodeModPairs(uint[] raw)
+        {
+            if (raw is not { Length: > 1 } || (raw.Length & 1) != 0)
+                return NoModStats;
+
+            var mods = new (uint, int)[raw.Length / 2];
+            for (int i = 0; i < mods.Length; i++)
+                mods[i] = (raw[i * 2] & 0xFFFFu, (int)raw[i * 2 + 1]);
+            return mods;
+        }
+
+        // GameHelper's core reader hands out the same pairs already re-packed into its legacy
+        // "token" shape, `(Value * 64) << 16 | StatId` (ImportantUiElements.ReadAtlasContentTokens) —
+        // one word per modifier instead of two. Undo that when the node came from the core path.
+        public static (uint Stat, int Value)[] DecodeCoreModStats(uint[] tokens)
+        {
+            if (tokens is not { Length: > 0 })
+                return NoModStats;
+
+            // Packed entries always carry a non-zero high word (Value >= 1 → Value*64 >= 64). An
+            // all-zero high word means this core hands out the RAW pairs instead, so read them as
+            // pairs rather than silently reporting every modifier as value 0.
+            bool packed = false;
+            foreach (var t in tokens)
+            {
+                if ((t >> 16) != 0)
+                {
+                    packed = true;
+                    break;
+                }
+            }
+
+            if (!packed)
+                return DecodeModPairs(tokens);
+
+            var mods = new (uint, int)[tokens.Length];
+            for (int i = 0; i < tokens.Length; i++)
+                mods[i] = (tokens[i] & 0xFFFFu, (int)((tokens[i] >> 16) / 64u));
+            return mods;
+        }
+
+        // Stat ids alone, for the content-name resolution path (it only ever looks at the id).
+        private static uint[] ModStatIds((uint Stat, int Value)[] mods)
+        {
+            if (mods is not { Length: > 0 })
+                return System.Array.Empty<uint>();
+
+            var ids = new uint[mods.Length];
+            for (int i = 0; i < mods.Length; i++)
+                ids[i] = mods[i].Stat;
+            return ids;
         }
 
         // Read the class-2 (badge) content ids of a node: u32 at badge+0x188 for each badge child
@@ -4954,8 +5504,8 @@ namespace Atlas
         // Powerful Map Boss. Note: token-vector content (+0x350: Breach/Ritual/Vaal Beacons/…) is NOT
         // here and is genuinely not sent for fog cells. See obsidian poe2/Atlas.md "Two content stores"
         // + Ghidra AtlasMapNodeWidget_ctor 140b143b0 / AtlasNode_badgeVec_insert 140b345a0.
-        private const int BadgeVecBeginOffset = 0x368;
-        private const int BadgeVecEndOffset = 0x370;
+        private const int BadgeVecBeginOffset = 0x3A0;  // 1.0: 0x378 -> 0x3A0;  // 2026-11-07 patch: +0x10, verified live
+        private const int BadgeVecEndOffset = 0x3A8;
         private const int BadgeRowToContentId = 100;   // EndgameMapContent row → mapcontent.json id
         public static uint[] GetRawBadgeContentIds(IntPtr nodeAddr)
         {
@@ -5075,9 +5625,21 @@ namespace Atlas
                     if (!entry.DrawPath)
                         continue;
 
-                    // Built-in entries match by map id/classification; user entries by node content.
+                    // Built-in entries match by map id/classification or by a rolled map modifier;
+                    // user entries by node content.
                     if (!string.IsNullOrEmpty(entry.Match))
                     {
+                        if (entry.Match.StartsWith(StatMatchPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (MatchModStat(entry.Match[StatMatchPrefix.Length..], in nd))
+                            {
+                                match = entry;
+                                matchGroup = grp;
+                                return true;
+                            }
+                            continue;
+                        }
+
                         if (MatchMapTarget(entry.Match, nd.InternalId, nd.MapInfo))
                         {
                             match = entry;

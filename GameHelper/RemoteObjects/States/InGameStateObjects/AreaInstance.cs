@@ -30,9 +30,12 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     /// </summary>
     public class AreaInstance : RemoteObjectBase
     {
-        // A normal area is far smaller than this. The cap prevents a shifted TerrainMetadata
-        // offset from turning arbitrary values into multi-gigabyte jagged-array allocations.
-        private const long MaxTerrainGridCells = 25_000_000;
+        // Large composite areas such as the Trial of the Sekhemas foyer legitimately exceed the
+        // old 50-million-cell ceiling (222 x 493 tiles requires 57,896,934 cells).
+        // The exact TileDetails vector-shape check below remains the
+        // primary guard against shifted metadata causing multi-gigabyte allocations.
+        private const long MaxTerrainGridCells = 100_000_000;
+        private const int TerrainTileStructureSize = 0x38;
 
         private static readonly EntityBackedBuffDefinition[] EntityBackedPlayerBuffs =
         {
@@ -275,7 +278,8 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                         $"[AreaInstance] Rejected invalid terrain metadata at 0x{this.Address.ToInt64():X}: " +
                         $"TotalTiles={this.TerrainMetadata.TotalTiles}, " +
                         $"TileDetails={this.TerrainMetadata.TileDetailsPtr}. " +
-                        "The AreaInstance/TerrainMetadata offsets may have shifted.");
+                        $"Terrain must fit within {MaxTerrainGridCells:N0} grid cells and have a matching tile vector. " +
+                        "The area may exceed the size limit, or the AreaInstance/TerrainMetadata offsets may have shifted.");
                 }
             }
 
@@ -637,6 +641,16 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             var candidateGridSizeX = totalTilesX * conversion;
             var candidateGridSizeY = totalTilesY * conversion;
             if (candidateGridSizeY > MaxTerrainGridCells / candidateGridSizeX)
+            {
+                return false;
+            }
+
+            var tileDetails = this.TerrainMetadata.TileDetailsPtr;
+            var tileDetailsBytes = tileDetails.Last.ToInt64() - tileDetails.First.ToInt64();
+            var expectedTileDetailsBytes = totalTilesX * totalTilesY * TerrainTileStructureSize;
+            if (tileDetails.First == IntPtr.Zero || tileDetails.Last.ToInt64() < tileDetails.First.ToInt64() ||
+                tileDetails.End.ToInt64() < tileDetails.Last.ToInt64() ||
+                tileDetailsBytes != expectedTileDetailsBytes)
             {
                 return false;
             }

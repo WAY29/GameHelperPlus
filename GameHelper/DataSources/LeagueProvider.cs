@@ -8,6 +8,8 @@ namespace GameHelper.Data
 
     public static class LeagueProvider
     {
+        internal const string ScoutLeaguesUrl = "https://api.poe2scout.com/poe2/Leagues";
+        internal const string DefaultLeague = "Conquerors of Wraeclast";
         private static readonly HttpClient Http = CreateHttpClient();
         private static readonly object Gate = new();
         private static readonly List<string> leagues = new();
@@ -57,7 +59,7 @@ namespace GameHelper.Data
             var fetched = new List<string>();
             try
             {
-                var json = await Http.GetStringAsync("https://poe2scout.com/api/poe2/Leagues").ConfigureAwait(false);
+                var json = await Http.GetStringAsync(ScoutLeaguesUrl).ConfigureAwait(false);
                 fetched.AddRange(ParseLeagueNames(json));
             }
             catch
@@ -74,7 +76,7 @@ namespace GameHelper.Data
             }
         }
 
-        // poe2scout /api/poe2/Leagues is a JSON array of {Value, IsCurrent, ...}.
+        // poe2scout /poe2/Leagues is a JSON array of {Value, IsCurrent, ...}.
         // Older responses wrapped that array in {value: [...]}.
         internal static List<string> ParseLeagueNames(string json)
         {

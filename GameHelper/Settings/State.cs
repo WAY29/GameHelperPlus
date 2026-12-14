@@ -317,7 +317,7 @@ namespace GameHelper.Settings
         /// <summary>
         ///     PoE2 league name used for market price lookups.
         /// </summary>
-        public string MarketLeague = "Runes of Aldur";
+        public string MarketLeague = GameHelper.Data.LeagueProvider.DefaultLeague;
 
         /// <summary>
         ///     Automatic market price refresh interval in minutes.

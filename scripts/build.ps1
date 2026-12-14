@@ -251,6 +251,7 @@ function Test-PluginDeploy {
         @{ Plugin = "HealthBars"; Files = @("HealthBars.dll", "Textures\full_bar.png", "Textures\hollow_bar.png") },
         @{ Plugin = "Radar"; Files = @("Radar.dll", "icons.png", "important_tgt_files.txt") },
         @{ Plugin = "RitualHelper"; Files = @("RitualHelper.dll", "item_names.json") },
+        @{ Plugin = "RitualWispAlert"; Files = @("RitualWispAlert.dll", "Localization\en-US.json", "Localization\zh-CN.json", "Localization\zh-Hant.json") },
         @{ Plugin = "RunecraftHelper"; Files = @("RunecraftHelper.dll") },
         @{ Plugin = "SekhemaHelper"; Files = @("SekhemaHelper.dll") },
         @{ Plugin = "AuraTracker"; Files = @("AuraTracker.dll") },

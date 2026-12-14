@@ -8,8 +8,13 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using System.Collections.Generic;
     using System.Collections.ObjectModel;
     using System.Linq;
+    using GameHelper.RemoteObjects.UiElement;
     using GameHelper.Utils;
+    using GameOffsets.Objects.UiElement;
     using GameOffsets.Natives;
+
+    /// <summary>Player hideout data. An unavailable reward has a null key and an empty name.</summary>
+    public sealed record AtlasPlayerHideout(string Owner, short? RewardKey, string RewardName);
 
     /// <summary>
     ///     Snapshot of one endgame Atlas map node exposed for plugins.
@@ -22,18 +27,22 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             string mapId,
             StdTuple2D<int> gridPosition,
             byte biomeId,
+            byte rawStatus,
             AtlasMapNodeState state,
             IReadOnlyList<string> contentNames,
             IReadOnlyList<IntPtr> badgeAddresses,
             IReadOnlyList<uint> contentTokens,
             IReadOnlyList<uint> badgeContentIds,
-            IReadOnlyList<StdTuple2D<int>> connectedGridPositions)
+            IReadOnlyList<StdTuple2D<int>> connectedGridPositions,
+            AtlasPlayerHideout? playerHideout)
         {
             this.Index = index;
             this.Address = address;
             this.MapId = mapId;
+            this.PlayerHideout = playerHideout;
             this.GridPosition = gridPosition;
             this.BiomeId = biomeId;
+            this.RawStatus = rawStatus;
             this.State = state;
             this.ContentNames = new ReadOnlyCollection<string>(new List<string>(contentNames));
             this.BadgeAddresses = new ReadOnlyCollection<IntPtr>(new List<IntPtr>(badgeAddresses));
@@ -56,10 +65,21 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         /// </summary>
         public IntPtr Address { get; }
 
+        /// <summary>Reads the localized Rite modifiers currently displayed for this node.</summary>
+        public string ReadRitualModText()
+        {
+            return Core.Process.Handle.TryReadMemory<IntPtr>(this.Address + AtlasNodeOffsets.RitualModsChildOffset, out var child)
+                ? UiElementBase.ReadLabelText(child)
+                : string.Empty;
+        }
+
         /// <summary>
         ///     Gets the internal map id/name read from the Atlas node metadata.
         /// </summary>
         public string MapId { get; }
+
+        /// <summary>Owner and reward for a player hideout, or null for other maps.</summary>
+        public AtlasPlayerHideout? PlayerHideout { get; }
 
         /// <summary>
         ///     Gets the internal map id/name read from the Atlas node metadata.
@@ -95,6 +115,12 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         public byte BiomeId { get; }
 
         /// <summary>
+        ///     Gets the raw atlas-node status byte. Retained for patch-day diagnostics because its
+        ///     bit assignments can change independently of the semantic completion value.
+        /// </summary>
+        public byte RawStatus { get; }
+
+        /// <summary>
         ///     Gets the discovered completion/accessibility state.
         /// </summary>
         public AtlasMapNodeState State { get; }
@@ -116,7 +142,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
 
         /// <summary>
         ///     Gets the raw per-node content tokens (class-1 content: the StdVector&lt;u32&gt; living
-        ///     on the Atlas node UiElement at element+0x350). Populated only for visible/rendered nodes.
+        ///     on the Atlas node UiElement at element+0x388). Populated only for visible/rendered nodes.
         ///     Resolution of a token to a content name is left to consumers.
         /// </summary>
         public IReadOnlyList<uint> ContentTokens { get; }
@@ -145,7 +171,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         //   * A content TOKEN (see ContentTokens) is one effect line. Its low 16 bits are the effect id
         //     and its high 16 bits normally encode the magnitude as (magnitude × 64) — i.e. magnitude =
         //     high16/64 (1 for plain effects, the number in the text for "N additional"/"N% …", 100 for
-        //     binary "always"/"doubles" effects). The Delirious token (0x685A) is an exception: its top
+        //     binary "always"/"doubles" effects). The packed fog-depth stat is an exception: its top
         //     two high-word bits are flags, so its magnitude is (high16 & 0x3FFF)/64. So the same
         //     effect at a different magnitude is a different full u32; we key on the low 16 bits and
         //     substitute the magnitude into a "{0}" template.
@@ -257,12 +283,16 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
 
             if (template.Contains("{0}", StringComparison.Ordinal))
             {
-                var magnitude = (token >> 16) / 64;
+                var magnitude = IsDeliriousToken(token)
+                    ? GetDeliriousPercent(token)
+                    : (token >> 16) / 64;
                 return template.Replace("{0}", magnitude.ToString());
             }
 
             return template;
         }
+
+        internal static bool IsDeliriousToken(uint token) => (token & 0xFFFFu) == 0x67DEu;
 
         private static uint GetDeliriousPercent(uint token) => ((token >> 16) & 0x3FFFu) / 64u;
 
@@ -316,7 +346,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             var deliriousPercent = 0u;
             foreach (var token in this.ContentTokens)
             {
-                if ((token & 0xFFFFu) == 0x685Au)
+                if (IsDeliriousToken(token))
                 {
                     deliriousTokens.Add(token);
                     deliriousPercent = Math.Max(deliriousPercent, GetDeliriousPercent(token));
